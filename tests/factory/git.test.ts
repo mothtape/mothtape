@@ -89,6 +89,18 @@ describe("dirtyPaths", () => {
     expect(dirtyPaths(repo)).toEqual([]);
   });
 
+  it("never commits the Qodo skills the runner installed, even without a .gitignore entry", () => {
+    mkdirSync(join(repo, ".claude", "skills", "qodo-review"), { recursive: true });
+    writeFileSync(join(repo, ".claude", "skills", "qodo-review", "SKILL.md"), "# skill\n");
+    writeFileSync(join(repo, "skills-lock.json"), "{}\n");
+    mkdirSync(join(repo, ".claude", "skills", "verify-puzzle"), { recursive: true });
+    writeFileSync(join(repo, ".claude", "skills", "verify-puzzle", "SKILL.md"), "# ours\n");
+    expect(dirtyPaths(repo)).toEqual([".claude/skills/verify-puzzle/SKILL.md"]);
+    discardChanges(repo);
+    expect(existsSync(join(repo, ".claude", "skills", "qodo-review", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(repo, ".claude", "skills", "verify-puzzle", "SKILL.md"))).toBe(false);
+  });
+
   it("lists both sides of a rename and paths that need quoting", () => {
     git("mv", "kept.txt", "renamed kept.txt");
     writeFileSync(join(repo, "naïve file.txt"), "x\n");

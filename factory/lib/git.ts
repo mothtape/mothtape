@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gitAuthEnv, withoutGitHubTokens } from "./credentials";
+import { QODO_SKILLS } from "./qodo";
 import { must, run, type RunResult } from "./sh";
 
 /**
@@ -22,7 +23,18 @@ export function tryLocalGit(cwd: string, args: string[]): RunResult {
  * Files the runner itself writes into a checkout. They never count as changes and never go
  * into a commit. Exact paths, not a prefix: a person's own `.factory-notes.md` is a change.
  */
-export const RUNNER_PATHS = [".factory-review-context.json", ".factory"] as const;
+/**
+ * Files the runner itself puts in a checkout: its review context, its run folder, and the Qodo
+ * skills it installs for the agent (plus the installer's lock file). They are never part of
+ * the work, so they are never committed, listed as dirty or cleaned away, whether or not the
+ * branch's .gitignore knows about them (a branch cut from an older main may not).
+ */
+export const RUNNER_PATHS: readonly string[] = [
+  ".factory-review-context.json",
+  ".factory",
+  ...QODO_SKILLS.map((name) => `.claude/skills/${name}`),
+  "skills-lock.json",
+];
 
 const isRunnerPath = (p: string) => RUNNER_PATHS.some((r) => p === r || p.startsWith(`${r}/`));
 
@@ -33,7 +45,7 @@ const isRunnerPath = (p: string) => RUNNER_PATHS.some((r) => p === r || p.starts
 export function dirtyPaths(cwd: string): string[] {
   // -z: paths come raw (no quoting of spaces or non-ASCII), each followed by NUL;
   // a rename or copy is followed by its original path as one more field.
-  const fields = localGit(cwd, ["status", "--porcelain", "-z"]).split("\0");
+  const fields = localGit(cwd, ["status", "--porcelain", "-z", "--untracked-files=all"]).split("\0");
   const paths: string[] = [];
   for (let i = 0; i < fields.length; i++) {
     const entry = fields[i]!;
@@ -64,7 +76,7 @@ export function assertClean(cwd: string): void {
  */
 export function discardChanges(cwd: string): void {
   localGit(cwd, ["reset", "--hard", "HEAD"]);
-  localGit(cwd, ["clean", "-fd"]);
+  localGit(cwd, ["clean", "-fd", ...RUNNER_PATHS.flatMap((p) => ["-e", p])]);
 }
 
 const COMMIT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
