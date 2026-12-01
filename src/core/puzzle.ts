@@ -54,13 +54,19 @@ export const Answer = LineRef.extend({
 });
 export type Answer = z.infer<typeof Answer>;
 
+/** A player's guess. The descriptions are what MCP clients see in `submit_guess`'s input schema. */
 export const Guess = z.object({
-  puzzleId: z.string().regex(/^\d{3}$/),
-  file: z.string().min(1),
-  line: z.number().int().positive(),
-  type: FindingType,
+  puzzleId: z.string().regex(/^\d{3}$/).describe('Three-digit puzzle id, e.g. "001"'),
+  file: z.string().min(1).describe("Path of a file in the diff"),
+  line: z.number().int().positive().describe("Line number on the new side of the diff: an added or unchanged line"),
+  type: FindingType.describe("bug, rule (a house rule is broken) or requirement (an acceptance criterion is not met)"),
 });
 export type Guess = z.infer<typeof Guess>;
+
+/** The issues of a failed parse as the API reports them: `path: message`, with `root` for the whole input. */
+export function formatIssues(error: z.ZodError, root = "body"): string[] {
+  return error.issues.map((i) => `${i.path.join(".") || root}: ${i.message}`);
+}
 
 export type Verdict = {
   lineHit: boolean;

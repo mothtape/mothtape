@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist_Mono } from "next/font/google";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteNav } from "@/components/SiteNav";
+import { siteUrl } from "@/core/og";
 import "./globals.css";
 
 const geistMono = Geist_Mono({
@@ -14,6 +15,8 @@ const geistMono = Geist_Mono({
 const FONTSHARE_CSS = "https://api.fontshare.com/v2/css?f[]=zodiak@400&f[]=switzer@400,500,600&display=swap";
 
 export const metadata: Metadata = {
+  // Same origin at build time and per request, so the prerendered og:image tag is the only one.
+  metadataBase: siteUrl(process.env),
   title: {
     default: "Mothtape · one PR, one problem, every day",
     template: "%s · Mothtape",
