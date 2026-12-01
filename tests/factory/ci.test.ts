@@ -57,6 +57,23 @@ describe("failedRequiredJobs", () => {
     expect(failedRequiredJobs([check({ conclusion: "timed_out" })], required, HEAD)).toHaveLength(1);
     expect(failedRequiredJobs([check({ conclusion: "cancelled" })], required, HEAD)).toHaveLength(1);
   });
+
+  it("triages every check readiness sends to fix: anything completed without success", () => {
+    for (const conclusion of ["skipped", "neutral", "action_required", null] as const) {
+      const out = failedRequiredJobs([check({ conclusion })], required, HEAD);
+      expect(out, String(conclusion)).toHaveLength(1);
+      expect(out[0]!.conclusion).toBe(conclusion ?? "none");
+    }
+  });
+
+  it("keeps a failed check whose URL is not a job URL, reading its log by the check run's id", () => {
+    expect(failedRequiredJobs([check({ id: 142914733109, details_url: "https://github.com/mothtape/mothtape/runs/142914733109" })], required, HEAD)).toEqual([
+      { name: "build and e2e", conclusion: "failure", url: "https://github.com/mothtape/mothtape/runs/142914733109", runId: null, jobId: 142914733109 },
+    ]);
+    expect(failedRequiredJobs([check({ id: 77, details_url: null })], required, HEAD)).toEqual([
+      { name: "build and e2e", conclusion: "failure", url: null, runId: null, jobId: 77 },
+    ]);
+  });
 });
 
 describe("logExcerpt", () => {

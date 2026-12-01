@@ -15,15 +15,28 @@ export function prompt(name: "investigate" | "implement" | "fix" | "ci", values:
   return fill(readFileSync(resolve(PROMPTS, `${name}.md`), "utf8"), values);
 }
 
-/** The ticket a PR description closes ("Closes #12", "fixes #3", "Resolves #7"), or null. */
-export function linkedIssue(body: string | null | undefined): number | null {
-  const m = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b/i.exec(body ?? "");
-  return m ? Number(m[1]) : null;
-}
-
 /** A ticket as the agent reads it: number, title, link and the full body with its acceptance criteria. */
 export function ticketText(issue: { number: number; title: string; url: string; body: string }): string {
   return `#${issue.number} ${issue.title}\n${issue.url}\n\n${issue.body.trim()}`;
+}
+
+/**
+ * What the agent fixing a PR is told was asked: every ticket the PR closes, or, when it
+ * closes none, the PR's own description (the agent has no GitHub access to read it).
+ */
+export function pullContext(
+  pr: { number: number; title: string; url: string; body: string | null },
+  tickets: { number: number; title: string; url: string; body: string }[],
+): string {
+  if (tickets.length) return tickets.map(ticketText).join("\n\n---\n\n");
+  return [
+    "(the PR closes no ticket: judge by its description below and AGENTS.md)",
+    "",
+    `PR #${pr.number} ${pr.title}`,
+    pr.url,
+    "",
+    (pr.body ?? "").trim() || "(the description is empty)",
+  ].join("\n");
 }
 
 export function slugify(text: string, max = 40): string {

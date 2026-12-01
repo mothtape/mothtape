@@ -62,6 +62,38 @@ describe("paginated reads", () => {
   });
 });
 
+describe("closingIssues", () => {
+  const ref = (number: number, owner = "mothtape", name = "mothtape") => ({
+    number,
+    url: `https://github.com/${owner}/${name}/issues/${number}`,
+    repository: { name, owner: { login: owner } },
+  });
+
+  it("takes the tickets from GitHub's own closing references, not from a pattern over the description", () => {
+    must.mockReturnValue(JSON.stringify({ closingIssuesReferences: [ref(9), ref(12)] }));
+    expect(gh.closingIssues(11)).toEqual([9, 12]);
+    expect(must.mock.calls[0]).toEqual(["gh", ["pr", "view", "11", "--repo", "mothtape/mothtape", "--json", "closingIssuesReferences"]]);
+  });
+
+  it("never takes another repository's issue for the ticket", () => {
+    must.mockReturnValue(JSON.stringify({ closingIssuesReferences: [ref(3, "someone", "else"), ref(9), ref(9)] }));
+    expect(gh.closingIssues(11)).toEqual([9]);
+  });
+
+  it("reads a reference without repository fields by its URL, and an empty list as no ticket", () => {
+    expect(gh.closingIssueNumbers([{ number: 4, url: "https://github.com/Mothtape/Mothtape/issues/4" }, { number: 5, url: "https://github.com/x/y/issues/5" }], "mothtape/mothtape")).toEqual([4]);
+    must.mockReturnValue(JSON.stringify({ closingIssuesReferences: [] }));
+    expect(gh.closingIssues(11)).toEqual([]);
+  });
+
+  it("throws when GitHub cannot be asked, so the caller stops instead of fixing blind", () => {
+    must.mockImplementation(() => {
+      throw new Error("gh: HTTP 502");
+    });
+    expect(() => gh.closingIssues(11)).toThrow(/502/);
+  });
+});
+
 describe("currentLabeler", () => {
   const labeled = (login: string, at: string, name = "ready-for-agent") => ({ event: "labeled", created_at: at, label: { name }, actor: { login } });
   const unlabeled = (login: string, at: string) => ({ event: "unlabeled", created_at: at, label: { name: "ready-for-agent" }, actor: { login } });

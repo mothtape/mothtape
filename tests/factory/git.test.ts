@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CODING_TOOLS } from "../../factory/lib/agent";
-import { assertClean, commitAll, dirtyPaths, discardChanges, objectStore, pushCommit, RUNNER_PATHS , worktreesHolding } from "../../factory/lib/git";
+import { assertClean, commitAll, dirtyPaths, discardChanges, objectStore, pushCommit, releaseBranch, RUNNER_PATHS, worktreesHolding } from "../../factory/lib/git";
 import { must, run } from "../../factory/lib/sh";
 
 let root: string;
@@ -178,6 +178,74 @@ describe("pushCommit", () => {
     // With the recorded value it replaces the branch.
     pushCommit({ objects, sha: rebuilt, url, branch: "agent/1-x", lease: second });
     expect(refAt(remote, "agent/1-x")).toBe(rebuilt);
+  });
+
+  it("with a parent, never brings back commits a force-push dropped while the agent worked", { timeout: 30_000 }, () => {
+    const objects = objectStore(repo);
+    const url = remote.replace(/\\/g, "/");
+    const base = must("git", ["rev-parse", "HEAD"], { cwd: repo }).trim();
+    writeFileSync(join(repo, "edited.txt"), "a person's commit\n");
+    const dropped = commitAll(repo, ["a commit the person drops later"]);
+    pushCommit({ objects, sha: dropped, url, branch: "feat/x" });
+    // The runner checks out `dropped`; meanwhile the person force-pushes the branch back to `base`.
+    writeFileSync(join(repo, "kept.txt"), "runner fix\n");
+    const fix = commitAll(repo, ["fix"]);
+    pushCommit({ objects, sha: base, url, branch: "feat/x", lease: dropped });
+
+    // A plain fast-forward push would be accepted (base is an ancestor of fix) and restore `dropped`.
+    expect(() => pushCommit({ objects, sha: fix, url, branch: "feat/x", parent: dropped })).toThrow();
+    expect(refAt(remote, "feat/x")).toBe(base);
+  });
+
+  it("with a parent, pushes only a single commit on top of it, while the branch still holds it", { timeout: 30_000 }, () => {
+    const objects = objectStore(repo);
+    const url = remote.replace(/\\/g, "/");
+    const base = must("git", ["rev-parse", "HEAD"], { cwd: repo }).trim();
+    pushCommit({ objects, sha: base, url, branch: "feat/y" });
+    writeFileSync(join(repo, "edited.txt"), "one\n");
+    const one = commitAll(repo, ["one"]);
+    writeFileSync(join(repo, "edited.txt"), "two\n");
+    const two = commitAll(repo, ["two"]);
+
+    expect(() => pushCommit({ objects, sha: two, url, branch: "feat/y", parent: base })).toThrow(/single commit on top of/);
+    expect(() => pushCommit({ objects, sha: one, url, branch: "feat/y", parent: base, lease: base })).toThrow(/not both/);
+    pushCommit({ objects, sha: one, url, branch: "feat/y", parent: base });
+    expect(refAt(remote, "feat/y")).toBe(one);
+  });
+});
+
+describe("releaseBranch", () => {
+  const list = () => must("git", ["worktree", "list", "--porcelain"], { cwd: repo });
+
+  it("removes the factory's own worktree that holds the branch", () => {
+    git("branch", "agent/8-x");
+    const owned = join(repo, ".factory", "work", "8");
+    git("worktree", "add", "-q", owned, "agent/8-x");
+
+    expect(releaseBranch(repo, "agent/8-x")).toHaveLength(1);
+    expect(existsSync(owned)).toBe(false);
+    expect(worktreesHolding(list(), "agent/8-x")).toEqual([]);
+  });
+
+  it("never removes a person's worktree, even to free the branch, and keeps their uncommitted work", () => {
+    git("branch", "feat/mine");
+    const mine = join(root, "my-worktree");
+    git("worktree", "add", "-q", mine, "feat/mine");
+    writeFileSync(join(mine, "edited.txt"), "work in progress\n");
+
+    expect(() => releaseBranch(repo, "feat/mine")).toThrow(/did not create/);
+    expect(readFileSync(join(mine, "edited.txt"), "utf8")).toBe("work in progress\n");
+    expect(worktreesHolding(list(), "feat/mine")).toHaveLength(1);
+  });
+
+  it("forgets a worktree whose folder is already gone instead of refusing over it", () => {
+    git("branch", "feat/gone");
+    const gone = join(root, "gone-worktree");
+    git("worktree", "add", "-q", gone, "feat/gone");
+    rmSync(gone, { recursive: true, force: true });
+
+    expect(releaseBranch(repo, "feat/gone")).toEqual([]);
+    expect(worktreesHolding(list(), "feat/gone")).toEqual([]);
   });
 });
 

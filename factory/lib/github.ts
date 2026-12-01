@@ -113,6 +113,38 @@ export function getPull(n: number): PullRequest {
   return json<PullRequest>(must("gh", ["pr", "view", String(n), "--repo", repo(), "--json", PR_FIELDS]));
 }
 
+/** One of the issues a PR closes on merge, as `gh pr view --json closingIssuesReferences` lists it. */
+export type ClosingRef = {
+  number: number;
+  url?: string;
+  repository?: { name: string; owner: { login: string } } | null;
+};
+
+/** The issue numbers in `repoSlug` among a PR's closing references, in order, without repeats. */
+export function closingIssueNumbers(refs: ClosingRef[], repoSlug: string): number[] {
+  const slug = repoSlug.toLowerCase();
+  const here = (r: ClosingRef) =>
+    r.repository
+      ? `${r.repository.owner.login}/${r.repository.name}`.toLowerCase() === slug
+      : (r.url ?? "").toLowerCase().endsWith(`/${slug}/issues/${r.number}`);
+  return [...new Set(refs.filter(here).map((r) => r.number))];
+}
+
+/**
+ * The tickets a PR closes: the issues in this repository that GitHub itself will close when the
+ * PR merges (a closing keyword in the description or an issue linked in the sidebar). This is
+ * GitHub's own reading, not the first keyword a pattern finds in the description: every ticket
+ * the merge closes is listed, and another repository's issue never stands in for one.
+ * Throws when GitHub cannot be asked.
+ */
+export function closingIssues(n: number): number[] {
+  const slug = repo();
+  const pr = json<{ closingIssuesReferences?: ClosingRef[] | null }>(
+    must("gh", ["pr", "view", String(n), "--repo", slug, "--json", "closingIssuesReferences"]),
+  );
+  return closingIssueNumbers(pr.closingIssuesReferences ?? [], slug);
+}
+
 export function openPullsWithLabel(label: string): PullRequest[] {
   return json<PullRequest[]>(
     must("gh", ["pr", "list", "--repo", repo(), "--state", "open", "--label", label, "--json", PR_FIELDS]),

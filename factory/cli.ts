@@ -25,7 +25,7 @@ import * as gh from "./lib/github";
 import { dismiss, installQodoSkills, localReview, markImplemented, normalizeFindings, prFindings, reviewSessionOf, reviewStateOf, standardsFor } from "./lib/qodo";
 import { assessReadiness, FORK_REASON, type Readiness } from "./lib/readiness";
 import { must, run } from "./lib/sh";
-import { acceptanceCriteria, linkedIssue, prompt, slugify, ticketText } from "./lib/template";
+import { acceptanceCriteria, prompt, pullContext, slugify, ticketText } from "./lib/template";
 import type { Finding, GatePolicy, Triage } from "./lib/types";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -579,38 +579,47 @@ function readiness(n: number, post: boolean): Readiness {
 // ---------------------------------------------------------------- PR checkouts
 
 /**
- * The ticket a PR closes, as the agent reads it. The agent has no GitHub access, so without
- * this it fixes a PR blind to the ticket's acceptance criteria and limits.
+ * The tickets a PR closes (as GitHub reads them), as the agent reads them, or the PR's own
+ * description when it closes none. The agent has no GitHub access, so this is all it knows
+ * about what was asked. Throws when a ticket cannot be read: the caller stops for a person
+ * rather than let the agent fix the PR blind to the ticket's acceptance criteria and limits.
  */
 function linkedTicket(pr: gh.PullRequest): string {
-  const n = linkedIssue(pr.body);
-  if (n === null) return "(the PR description links no ticket: judge by the PR description and AGENTS.md)";
-  try {
-    return ticketText(gh.getIssue(n));
-  } catch {
-    return `(ticket #${n} could not be read: judge by the PR description and AGENTS.md)`;
-  }
+  return pullContext(pr, gh.closingIssues(pr.number).map((k) => gh.getIssue(k)));
 }
+
+/** Stops work on a PR for a person: a comment with the reason, and the needs-help label. */
+function stopPull(n: number, who: string, reason: string): number {
+  gh.comment(n, `**${who} stopped:** ${reason}`);
+  gh.editLabels(n, [gh.LABELS.needsHelp]);
+  log(`${who} stopped:`, oneLine(reason).slice(0, 300));
+  return 2;
+}
+
+const errorText = (e: unknown) => oneLine(e instanceof Error ? e.message : String(e)).slice(0, 500);
 
 /**
  * A checkout of the PR's branch for the agent: a fresh worktree (or the root with --in-place),
- * plus where to push and the object store, resolved before the agent can touch the checkout.
+ * plus where to push, the object store and the head commit the checkout starts from, all
+ * resolved before the agent can touch the checkout. Pushes go on top of exactly that head.
  */
-function checkoutPull(pr: gh.PullRequest, inPlace: boolean): { url: string; cwd: string; objects: string } {
+function checkoutPull(pr: gh.PullRequest, inPlace: boolean): { url: string; cwd: string; objects: string; head: string } {
   const url = remoteUrl(gh.repo());
   fetchBranch(ROOT, url, pr.headRefName, pushToken());
+  const head = trackedCommit(ROOT, pr.headRefName);
+  if (!head) throw new Error(`fetched ${pr.headRefName}, but origin/${pr.headRefName} names no commit`);
   let cwd = ROOT;
   if (inPlace) {
-    localGit(ROOT, ["checkout", "-B", pr.headRefName, `origin/${pr.headRefName}`]);
+    localGit(ROOT, ["checkout", "-B", pr.headRefName, head]);
   } else {
     cwd = join(ROOT, ".factory", "work", `pr-${pr.number}`);
     tryLocalGit(ROOT, ["worktree", "remove", "--force", cwd]);
     const released = releaseBranch(ROOT, pr.headRefName);
     if (released.length) log(`released ${pr.headRefName} from ${released.join(", ")}`);
-    localGit(ROOT, ["worktree", "add", "-B", pr.headRefName, cwd, `origin/${pr.headRefName}`]);
+    localGit(ROOT, ["worktree", "add", "-B", pr.headRefName, cwd, head]);
     must("npm", ["ci", "--no-audit", "--no-fund"], { cwd, env: npmEnv() });
   }
-  return { url, cwd, objects: objectStore(cwd) };
+  return { url, cwd, objects: objectStore(cwd), head };
 }
 
 // ---------------------------------------------------------------- ci (failed required checks)
@@ -658,21 +667,29 @@ async function ciFix(n: number, inPlace: boolean, decisionsFile?: string): Promi
   });
   log(`PR #${n}: ${jobs.length} failed required check(s): ${jobs.map((j) => j.name).join(", ")}`);
 
-  const { url, cwd, objects } = checkoutPull(pr, inPlace);
+  let ticket: string;
+  try {
+    ticket = linkedTicket(pr);
+  } catch (e) {
+    return stopPull(n, "CI triage", `the ticket this PR closes could not be read (${errorText(e)}), and the agent does not fix a PR without it. A person needs to look at the failed job.`);
+  }
+
+  const { url, cwd, objects, head } = checkoutPull(pr, inPlace);
   const agent = runAgent<CiTriage>(
     prompt("ci", {
       number: n,
       title: pr.title,
       sha: pr.headRefOid,
-      ticket: linkedTicket(pr),
-      jobs: jobs.map((j) => `### ${j.name} (${j.conclusion})\n${j.url}\n\`\`\`\n${j.excerpt}\n\`\`\``).join("\n\n"),
+      ticket,
+      jobs: jobs.map((j) => `### ${j.name} (${j.conclusion})\n${j.url ?? "(no link)"}\n\`\`\`\n${j.excerpt}\n\`\`\``).join("\n\n"),
       decisions,
     }),
     { cwd, allowedTools: CODING_TOOLS, jsonSchema: CI_SCHEMA, env: qodoEnv() },
   );
   if (!agent.ok || !agent.structured) {
-    gh.comment(n, `**CI triage stopped:** the agent could not finish (${agent.error ?? "no result"}). A person needs to look at the failed job.`);
-    return 2;
+    // Nothing is pushed, so nothing the agent half-did stays in the checkout either.
+    discardChanges(cwd);
+    return stopPull(n, "CI triage", `the agent could not finish (${agent.error ?? "no result"}). A person needs to look at the failed job.`);
   }
   const t = agent.structured;
   let outcome: string;
@@ -685,12 +702,20 @@ async function ciFix(n: number, inPlace: boolean, decisionsFile?: string): Promi
       needsPerson = true;
     } else {
       const sha = commitAll(cwd, [`fix: failed CI check on #${n}`, t.changes]);
-      pushCommit({ objects, sha, url, branch: pr.headRefName, token: pushToken() });
-      outcome = `pushed \`${sha.slice(0, 7)}\` after \`npm run check\` passed. CI and Qodo review run on the new head; readiness updates when they land.`;
+      try {
+        // On top of the head the agent worked on, and only while the branch still holds it.
+        pushCommit({ objects, sha, url, branch: pr.headRefName, token: pushToken(), parent: head });
+        outcome = `pushed \`${sha.slice(0, 7)}\` after \`npm run check\` passed. CI and Qodo review run on the new head; readiness updates when they land.`;
+      } catch (e) {
+        outcome = `nothing was pushed: the branch is no longer at \`${head.slice(0, 7)}\`, where the agent worked (a new push or a force-push), or the push failed (${errorText(e)}).`;
+        needsPerson = true;
+      }
     }
   } else if (t.cause === "environment") {
     discardChanges(cwd);
-    const rerun = [...new Set(jobs.map((j) => j.runId))].map((id) => `${id}: ${rerunFailed(repoSlug, id) ? "rerun started" : "rerun FAILED to start"}`);
+    const rerun = [...new Set(jobs.map((j) => j.runId))].map((id) =>
+      id === null ? "a check that names no workflow run: rerun FAILED to start" : `${id}: ${rerunFailed(repoSlug, id) ? "rerun started" : "rerun FAILED to start"}`,
+    );
     outcome = `no code change; failed jobs rerun (${rerun.join(", ")}).`;
     needsPerson = rerun.some((r) => r.includes("FAILED"));
   } else {
@@ -702,7 +727,7 @@ async function ciFix(n: number, inPlace: boolean, decisionsFile?: string): Promi
     n,
     [
       `### CI triage for \`${pr.headRefOid.slice(0, 7)}\``,
-      ...jobs.map((j) => `- **${j.name}** ${j.conclusion}: ${j.url}`),
+      ...jobs.map((j) => `- **${j.name}** ${j.conclusion}: ${j.url ?? "(no link)"}`),
       `\n**What failed (from the log):** ${t.failed}`,
       `\n**Cause:** \`${t.cause}\``,
       `\n**Evidence:** ${t.evidence}`,
@@ -747,7 +772,14 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
   }
   log(`PR #${n}: ${open.length} open finding(s)`);
 
-  const { url, cwd, objects } = checkoutPull(pr, inPlace);
+  let ticket: string;
+  try {
+    ticket = linkedTicket(pr);
+  } catch (e) {
+    return stopPull(n, "Review Resolver", `the ticket this PR closes could not be read (${errorText(e)}), and the agent does not fix findings without it. A person needs to look at the findings.`);
+  }
+
+  const { url, cwd, objects, head } = checkoutPull(pr, inPlace);
 
   const fix = runAgent<Fix>(
     prompt("fix", {
@@ -756,19 +788,20 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
       round: 1,
       maxRounds: 1,
       findings: JSON.stringify({ source: "Qodo PR review", pr: pr.url, findings: open }, null, 2),
-      ticket: linkedTicket(pr),
+      ticket,
       decisions,
     }),
     { cwd, allowedTools: CODING_TOOLS, jsonSchema: FIX_SCHEMA, env: qodoEnv() },
   );
   if (!fix.ok || !fix.structured) {
-    gh.comment(n, `**Review Resolver stopped:** the agent could not finish (${fix.error ?? "no result"}). A person needs to look at the findings.`);
-    return 2;
+    // Nothing is pushed, so nothing the agent half-did stays in the checkout either.
+    discardChanges(cwd);
+    return stopPull(n, "Review Resolver", `the agent could not finish (${fix.error ?? "no result"}). A person needs to look at the findings.`);
   }
   const checks = runChecks(cwd);
   if (!checks.ok) {
-    gh.comment(n, "**Review Resolver stopped:** `npm run check` fails after the fixes, so nothing was pushed.\n\n```\n" + checks.tail.slice(-1500) + "\n```");
-    return 2;
+    discardChanges(cwd);
+    return stopPull(n, "Review Resolver", "`npm run check` fails after the fixes, so nothing was pushed.\n\n```\n" + checks.tail.slice(-1500) + "\n```");
   }
 
   const { triage, changes } = fix.structured;
@@ -783,8 +816,18 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
     discardChanges(cwd);
   } else {
     const sha = commitAll(cwd, [`fix: address Qodo review findings on #${n}`, changes]);
-    // Fast-forward only: never replaces commits someone else pushed to the PR meanwhile.
-    pushCommit({ objects, sha, url, branch: pr.headRefName, token: pushToken() });
+    // On top of the head the agent worked on, and only while the branch still holds it: never
+    // replaces commits pushed meanwhile, never brings back commits a force-push dropped.
+    try {
+      pushCommit({ objects, sha, url, branch: pr.headRefName, token: pushToken(), parent: head });
+    } catch (e) {
+      // Nothing reached the PR, so nothing is recorded in Qodo either.
+      return stopPull(
+        n,
+        "Review Resolver",
+        `nothing was pushed: the branch is no longer at \`${head.slice(0, 7)}\`, where the agent worked (a new push or a force-push), or the push failed (${errorText(e)}). Run the resolver again on the new head.`,
+      );
+    }
   }
 
   // Record each outcome in Qodo, and keep what Qodo refused: a failed update must not read as done.

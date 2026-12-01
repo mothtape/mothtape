@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gitAuthEnv, withoutGitHubTokens } from "./credentials";
@@ -126,6 +126,14 @@ export type PushOptions = {
    * to replace it (null: the branch must not exist yet).
    */
   lease?: string | null;
+  /**
+   * The branch head the runner's checkout started from. Set: `sha` must be a single commit on
+   * top of it, and the remote branch must still hold exactly it. Fast-forward alone is not
+   * enough: when a person force-pushes to drop commits, the branch they rewound to is still
+   * an ancestor of the runner's commit, and a fast-forward push would bring the dropped
+   * commits back.
+   */
+  parent?: string;
 };
 
 /**
@@ -135,12 +143,30 @@ export type PushOptions = {
  */
 export function pushCommit(opts: PushOptions): void {
   if (!COMMIT_ID.test(opts.sha)) throw new Error(`refusing to push: "${opts.sha.slice(0, 80)}" is not a commit id`);
+  if (opts.parent !== undefined && opts.lease !== undefined) throw new Error("refusing to push: give a lease or a parent, not both");
+  if (opts.parent !== undefined && !COMMIT_ID.test(opts.parent)) {
+    throw new Error(`refusing to push: parent "${opts.parent.slice(0, 80)}" is not a commit id`);
+  }
   const gitDir = mkdtempSync(join(tmpdir(), "factory-push-"));
   try {
     const plain = withoutGitHubTokens(process.env);
     must("git", ["init", "-q", "--bare", "--template=", gitDir], { cwd: gitDir, env: plain });
     const args = [`--git-dir=${gitDir}`, "push", "-q"];
-    if (opts.lease !== undefined) args.push(`--force-with-lease=refs/heads/${opts.branch}:${opts.lease ?? ""}`);
+    if (opts.parent !== undefined) {
+      // Read from the borrowed object store in the empty git directory, still without the token.
+      const parents = must("git", [`--git-dir=${gitDir}`, "rev-parse", `${opts.sha}^@`], {
+        cwd: gitDir,
+        env: { ...plain, GIT_ALTERNATE_OBJECT_DIRECTORIES: opts.objects },
+      })
+        .split(/\s+/)
+        .filter(Boolean);
+      if (parents.length !== 1 || parents[0] !== opts.parent) {
+        throw new Error(`refusing to push: ${opts.sha.slice(0, 7)} is not a single commit on top of ${opts.parent.slice(0, 7)}, the head the run started from`);
+      }
+      args.push(`--force-with-lease=refs/heads/${opts.branch}:${opts.parent}`);
+    } else if (opts.lease !== undefined) {
+      args.push(`--force-with-lease=refs/heads/${opts.branch}:${opts.lease ?? ""}`);
+    }
     args.push(opts.url, `${opts.sha}:refs/heads/${opts.branch}`);
     must("git", args, { cwd: gitDir, env: { ...gitAuthEnv(opts.token, plain), GIT_ALTERNATE_OBJECT_DIRECTORIES: opts.objects } });
   } finally {
@@ -161,14 +187,41 @@ export function worktreesHolding(porcelain: string, branch: string): string[] {
 }
 
 /**
- * Removes every worktree (other than `keep`) that has `branch` checked out, so a new
- * worktree for the same branch can be created. A finished run leaves its worktree behind;
- * without this the Review Resolver could not check out that run's branch.
+ * A path in comparable form: symlinks and short names resolved while it exists, forward
+ * slashes, no trailing slash, case-folded where the file system is.
+ */
+const comparable = (p: string) => {
+  let s = resolve(p);
+  try {
+    s = realpathSync.native(s);
+  } catch {
+    // Already gone: compare it as written.
+  }
+  s = s.replace(/\\/g, "/").replace(/\/+$/, "");
+  return process.platform === "win32" ? s.toLowerCase() : s;
+};
+
+/**
+ * Removes the factory's own worktrees (under `<root>/.factory/work/`, where runs create them;
+ * other than `keep`) that have `branch` checked out, so a new worktree for the same branch can
+ * be created. A finished run leaves its worktree behind; without this the Review Resolver could
+ * not check out that run's branch. A worktree anywhere else is a person's, maybe with
+ * uncommitted work: the factory never removes it and refuses to go on instead.
  */
 export function releaseBranch(root: string, branch: string, keep?: string): string[] {
+  const owned = `${comparable(root)}/.factory/work/`;
+  // Forget worktrees whose folder is already gone, so only real checkouts are judged below.
+  tryLocalGit(root, ["worktree", "prune"]);
   const holders = worktreesHolding(localGit(root, ["worktree", "list", "--porcelain"]), branch).filter(
-    (p) => !keep || p.replace(/\\/g, "/") !== keep.replace(/\\/g, "/"),
+    (p) => !keep || comparable(p) !== comparable(keep),
   );
+  const foreign = holders.filter((p) => !comparable(p).startsWith(owned));
+  if (foreign.length) {
+    throw new Error(
+      `${branch} is checked out in ${foreign.join(", ")}, a worktree the factory did not create. ` +
+        "The factory never removes someone's worktree: switch it to another branch or remove it, then run again.",
+    );
+  }
   for (const p of holders) tryLocalGit(root, ["worktree", "remove", "--force", p]);
   tryLocalGit(root, ["worktree", "prune"]);
   return holders;

@@ -6,8 +6,11 @@ import type { CheckRun } from "./types";
 export type FailedJob = {
   name: string;
   conclusion: string;
-  url: string;
-  runId: number;
+  /** The check's page, or null when GitHub gave none. */
+  url: string | null;
+  /** The workflow run to rerun, or null when the check's URL names none. */
+  runId: number | null;
+  /** The Actions job whose log explains the failure (GitHub gives a job's check run the job's id). */
   jobId: number;
 };
 
@@ -19,16 +22,19 @@ export function jobOf(url: string | null | undefined): { runId: number; jobId: n
   return m ? { runId: Number(m[1]), jobId: Number(m[2]) } : null;
 }
 
-const FAILED = new Set(["failure", "timed_out", "cancelled"]);
-
-/** The required checks that ran on `headSha` (by GitHub Actions) and did not pass. */
+/**
+ * The required checks whose latest GitHub Actions run on `headSha` completed without success.
+ * This is the rule readiness uses to send a PR to `fix`, so every check that put the PR there
+ * is triaged: a skipped, neutral or action_required job too, and a check whose URL is not a
+ * job URL (its log is then read by the check run's own id, which is the job's id).
+ */
 export function failedRequiredJobs(checks: CheckRun[], required: string[], headSha: string): FailedJob[] {
   const out: FailedJob[] = [];
   for (const name of required) {
     const r = requiredRun(checks, name, headSha);
-    if (!r || r.status !== "completed" || !r.conclusion || !FAILED.has(r.conclusion)) continue;
+    if (!r || r.status !== "completed" || r.conclusion === "success") continue;
     const ids = jobOf(r.details_url);
-    if (ids) out.push({ name, conclusion: r.conclusion, url: r.details_url!, ...ids });
+    out.push({ name, conclusion: r.conclusion ?? "none", url: r.details_url ?? null, runId: ids?.runId ?? null, jobId: ids?.jobId ?? r.id });
   }
   return out;
 }

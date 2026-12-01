@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptanceCriteria, fill, linkedIssue, slugify, ticketText } from "../../factory/lib/template";
+import { acceptanceCriteria, fill, pullContext, slugify, ticketText } from "../../factory/lib/template";
 
 describe("fill", () => {
   it("replaces placeholders", () => {
@@ -45,16 +45,23 @@ describe("acceptanceCriteria", () => {
   });
 });
 
-describe("linkedIssue", () => {
-  it("finds the ticket a PR description closes", () => {
-    expect(linkedIssue("Closes #9\n\n**Ticket:** https://github.com/o/r/issues/9")).toBe(9);
-    expect(linkedIssue("This fixes #12 and more")).toBe(12);
-    expect(linkedIssue("resolved #3")).toBe(3);
+describe("pullContext", () => {
+  const pr = { number: 11, title: "Factory runner", url: "https://x/pull/11", body: "Builds the factory.\n" };
+  const t9 = { number: 9, title: "OG image", url: "https://x/9", body: "### Acceptance criteria\n- [ ] a\n" };
+  const t12 = { number: 12, title: "Archive", url: "https://x/12", body: "### Acceptance criteria\n- [ ] b\n" };
+
+  it("gives the agent every ticket the PR closes, not just the first", () => {
+    const out = pullContext(pr, [t9, t12]);
+    expect(out).toContain(ticketText(t9));
+    expect(out).toContain(ticketText(t12));
+    expect(out).not.toContain("Builds the factory");
   });
-  it("is null without a closing keyword", () => {
-    expect(linkedIssue("See #9 for context")).toBeNull();
-    expect(linkedIssue("")).toBeNull();
-    expect(linkedIssue(null)).toBeNull();
+
+  it("gives the agent the PR description when the PR closes no ticket", () => {
+    expect(pullContext(pr, [])).toBe(
+      "(the PR closes no ticket: judge by its description below and AGENTS.md)\n\nPR #11 Factory runner\nhttps://x/pull/11\n\nBuilds the factory.",
+    );
+    expect(pullContext({ ...pr, body: null }, [])).toContain("(the description is empty)");
   });
 });
 
