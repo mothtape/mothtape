@@ -1,23 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { loadPolicy } from "../../factory/lib/gate";
-import { assessReadiness, matchesProtected, type ReadinessInput } from "../../factory/lib/readiness";
-import type { CheckRun, Finding } from "../../factory/lib/types";
+import { assessReadiness, FORK_REASON, matchesProtected, type ReadinessInput } from "../../factory/lib/readiness";
+import type { CheckRun, Finding, ReviewState } from "../../factory/lib/types";
 
 const policy = loadPolicy();
 const HEAD = "a1b2c3d4e5f6";
 
-const green: CheckRun[] = policy.pull_request.required_checks.map((name) => ({
+const green: CheckRun[] = policy.pull_request.required_checks.map((name, i) => ({
+  id: 100 + i,
   name,
+  head_sha: HEAD,
+  app: { slug: "github-actions" },
   status: "completed",
   conclusion: "success",
 }));
 
+const reviewed: ReviewState = { reviewedSha: HEAD, skipped: false, failed: false, inProgress: false };
+
 const base: ReadinessInput = {
   headSha: HEAD,
+  fork: false,
   checks: green,
-  review: { reviewedSha: HEAD, skipped: false, inProgress: false },
+  review: reviewed,
   findings: [],
   changedFiles: ["src/components/GuessBoard.tsx"],
+  changedFileCount: 1,
 };
 
 const finding = (severity: Finding["severity"], status: Finding["status"] = "open"): Finding => ({
@@ -50,14 +57,14 @@ describe("assessReadiness", () => {
   });
 
   it("waits while the latest review covers an older commit (stale review)", () => {
-    const r = assessReadiness({ ...base, review: { reviewedSha: "0ld5ha", skipped: false, inProgress: false } }, policy);
+    const r = assessReadiness({ ...base, review: { ...reviewed, reviewedSha: "0ld5ha" } }, policy);
     expect(r.route).toBe("wait");
     expect(r.reasons.join(" ")).toMatch(/0ld5ha/);
   });
 
   it("waits while a review is running or there is none yet", () => {
-    expect(assessReadiness({ ...base, review: { reviewedSha: null, skipped: false, inProgress: true } }, policy).route).toBe("wait");
-    expect(assessReadiness({ ...base, review: { reviewedSha: null, skipped: false, inProgress: false } }, policy).route).toBe("wait");
+    expect(assessReadiness({ ...base, review: { ...reviewed, reviewedSha: null, inProgress: true } }, policy).route).toBe("wait");
+    expect(assessReadiness({ ...base, review: { ...reviewed, reviewedSha: null } }, policy).route).toBe("wait");
   });
 
   it("waits while a required check is missing or still running", () => {
@@ -77,7 +84,7 @@ describe("assessReadiness", () => {
   });
 
   it("routes a skipped review to a person: no review evidence", () => {
-    const r = assessReadiness({ ...base, review: { reviewedSha: HEAD, skipped: true, inProgress: false } }, policy);
+    const r = assessReadiness({ ...base, review: { ...reviewed, skipped: true } }, policy);
     expect(r.route).toBe("human");
   });
 
@@ -90,5 +97,54 @@ describe("assessReadiness", () => {
   it("a failed check outranks a protected path: fix first, then a person", () => {
     const failed = green.map((c, i) => (i === 0 ? { ...c, conclusion: "failure" as const } : c));
     expect(assessReadiness({ ...base, checks: failed, changedFiles: ["factory/gate.yml"] }, policy).route).toBe("fix");
+  });
+
+  describe("required checks only count when GitHub Actions ran them on the head commit", () => {
+    it("ignores a same-named check from another app", () => {
+      const forged = green.map((c) => ({ ...c, app: { slug: "some-other-app" } }));
+      const r = assessReadiness({ ...base, checks: forged }, policy);
+      expect(r.route).toBe("wait");
+      expect(r.reasons.join(" ")).toMatch(/has not run/);
+    });
+
+    it("ignores a check that ran on another commit", () => {
+      const elsewhere = green.map((c) => ({ ...c, head_sha: "0ld5ha" }));
+      expect(assessReadiness({ ...base, checks: elsewhere }, policy).route).toBe("wait");
+    });
+
+    it("a passing check from another app cannot cover a failing one from GitHub Actions", () => {
+      const failed = green.map((c, i) => (i === 0 ? { ...c, conclusion: "failure" as const } : c));
+      const forgedPass = { ...green[0]!, id: 999, app: { slug: "some-other-app" } };
+      expect(assessReadiness({ ...base, checks: [...failed, forgedPass] }, policy).route).toBe("fix");
+    });
+
+    it("uses the latest GitHub Actions run of a check (a re-run replaces a failure)", () => {
+      const failedFirst = { ...green[0]!, id: 1, conclusion: "failure" as const };
+      expect(assessReadiness({ ...base, checks: [failedFirst, ...green] }, policy).route).toBe("eligible");
+      const rerunFailed = { ...green[0]!, id: 999, conclusion: "failure" as const };
+      expect(assessReadiness({ ...base, checks: [...green, rerunFailed] }, policy).route).toBe("fix");
+    });
+  });
+
+  it("routes a fork pull request to a person, whatever its evidence", () => {
+    const r = assessReadiness({ ...base, fork: true }, policy);
+    expect(r).toMatchObject({ route: "human", reasons: [FORK_REASON] });
+    expect(assessReadiness({ ...base, fork: true, checks: [], review: { ...reviewed, reviewedSha: null } }, policy).route).toBe("human");
+  });
+
+  it("does not wait forever on a failed review: a person takes it", () => {
+    const r = assessReadiness({ ...base, review: { ...reviewed, reviewedSha: null, failed: true } }, policy);
+    expect(r.route).toBe("human");
+    expect(r.reasons.join(" ")).toMatch(/failed/);
+  });
+
+  it("does not wait forever on an unfinished skipped review", () => {
+    expect(assessReadiness({ ...base, review: { ...reviewed, reviewedSha: null, skipped: true } }, policy).route).toBe("human");
+  });
+
+  it("routes to a person when not every changed file could be listed", () => {
+    const r = assessReadiness({ ...base, changedFileCount: 3001 }, policy);
+    expect(r.route).toBe("human");
+    expect(r.reasons.join(" ")).toMatch(/3001/);
   });
 });

@@ -2,7 +2,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { run } from "./sh";
-import type { Finding, FindingKind, Severity } from "./types";
+import type { Finding, FindingKind, ReviewState, Severity } from "./types";
 
 /**
  * How to start the Qodo CLI: QODO_BIN if set, else the installed single-file CLI
@@ -16,9 +16,14 @@ function qodoCommand(): [string, string[]] {
   return ["qodo", []];
 }
 
+const PRIORITY: Severity[] = ["high", "medium", "low"];
+
 /** Qodo labels severity three ways depending on the surface; all map to high/medium/low. */
 export function toSeverity(raw: unknown, fallback: Severity = "high"): Severity {
   const s = String(raw ?? "").toLowerCase();
+  // P0/P1/P2 first: "p2" contains "2", which the digit fallback below would read as medium.
+  const p = /\bp([0-2])\b/.exec(s);
+  if (p) return PRIORITY[Number(p[1])]!;
   if (["high", "critical", "action_required", "required", "p0", "3"].some((k) => s.includes(k))) return "high";
   if (["medium", "warning", "remediation_recommended", "recommended", "p1", "2"].some((k) => s.includes(k))) return "medium";
   if (["low", "informational", "optional", "p2", "1"].some((k) => s.includes(k))) return "low";
@@ -91,14 +96,42 @@ export function normalizeFindings(payload: unknown, unknownSeverity: Severity = 
   });
 }
 
+export type ReviewSession = { reviewedSha: string | null; complete: boolean; status: string | null };
+
 /** The PR review Qodo's findings belong to: which commit it covered and whether it finished. */
-export function reviewSessionOf(payload: unknown): { reviewedSha: string | null; complete: boolean; status: string | null } {
+export function reviewSessionOf(payload: unknown): ReviewSession {
   const session = (payload as Raw | null)?.review_session as Raw | null | undefined;
   if (!session) return { reviewedSha: null, complete: false, status: null };
   return {
     reviewedSha: typeof session.commit_sha === "string" ? session.commit_sha : null,
     complete: session.review_complete === true,
     status: typeof session.status === "string" ? session.status : null,
+  };
+}
+
+const FAILED = /fail|error|cancel|abort|timed?[_ ]?out/i;
+const RUNNING = /run|progress|queue|pending|start/i;
+
+/**
+ * What readiness needs to know about Qodo's review of `headSha`.
+ *
+ * @param progressComment Qodo has a "review in progress" comment on the PR.
+ */
+export function reviewStateOf(session: ReviewSession, headSha: string, progressComment: boolean): ReviewState {
+  const status = session.status ?? "";
+  // A failed or cancelled review of the head (or of an unknown commit) will not finish by itself.
+  const failed =
+    !session.complete && FAILED.test(status) && (session.reviewedSha === null || session.reviewedSha === headSha);
+  return {
+    reviewedSha: session.complete ? session.reviewedSha : null,
+    skipped: status === "skipped",
+    failed,
+    // A finished review of the head settles it; a progress comment only matters while the
+    // stored session is unfinished or covers an older commit. A leftover progress comment
+    // does not outlive a failed review.
+    inProgress: session.complete
+      ? session.reviewedSha !== headSha && progressComment
+      : !failed && (RUNNING.test(status) || progressComment),
   };
 }
 

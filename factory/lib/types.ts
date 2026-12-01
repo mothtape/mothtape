@@ -37,8 +37,14 @@ export type GatePolicy = {
   protected_paths: string[];
 };
 
+/** A check run as the GitHub REST API returns it (the fields the gate reads). */
 export type CheckRun = {
+  id: number;
   name: string;
+  /** Commit the check ran on. */
+  head_sha: string;
+  /** The GitHub App that produced the check; GitHub Actions is `github-actions`. */
+  app: { slug: string } | null;
   status: "queued" | "in_progress" | "completed";
   conclusion: "success" | "failure" | "cancelled" | "skipped" | "neutral" | "timed_out" | "action_required" | null;
 };
@@ -48,6 +54,8 @@ export type ReviewState = {
   reviewedSha: string | null;
   /** Qodo posted a review but skipped it (tiny PR, unsupported files). */
   skipped: boolean;
+  /** Qodo's review of the head failed or was cancelled, so no review is coming without a person. */
+  failed: boolean;
   /** A review is currently running. */
   inProgress: boolean;
 };

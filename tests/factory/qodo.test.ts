@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { normalizeFindings, reviewSessionOf, toSeverity, toStatus } from "../../factory/lib/qodo";
+import { normalizeFindings, reviewSessionOf, reviewStateOf, toSeverity, toStatus } from "../../factory/lib/qodo";
 
 /** A real `qodo read pr-review-session findings --json` payload (PR #1 of this repo). */
 const REAL = JSON.parse(readFileSync(resolve(import.meta.dirname, "fixtures", "pr-findings.json"), "utf8"));
@@ -18,6 +18,13 @@ describe("toSeverity", () => {
   it("treats an unreadable severity as high, so it can never slip through the gate", () => {
     expect(toSeverity(undefined)).toBe("high");
     expect(toSeverity("???")).toBe("high");
+  });
+
+  it("reads priority labels as written: P2 is low, never blocking", () => {
+    expect(toSeverity("P0")).toBe("high");
+    expect(toSeverity("P1")).toBe("medium");
+    expect(toSeverity("P2")).toBe("low");
+    expect(toSeverity("p2")).toBe("low");
   });
 });
 
@@ -80,5 +87,34 @@ describe("reviewSessionOf", () => {
 
   it("no review yet", () => {
     expect(reviewSessionOf({ review_session: null })).toEqual({ reviewedSha: null, complete: false, status: null });
+  });
+});
+
+describe("reviewStateOf", () => {
+  const HEAD = "head000";
+
+  it("a finished review of the head is never in progress, whatever comments linger", () => {
+    expect(reviewStateOf({ reviewedSha: HEAD, complete: true, status: "completed" }, HEAD, true)).toEqual({
+      reviewedSha: HEAD,
+      skipped: false,
+      failed: false,
+      inProgress: false,
+    });
+  });
+
+  it("a running review is in progress", () => {
+    expect(reviewStateOf({ reviewedSha: HEAD, complete: false, status: "running" }, HEAD, false).inProgress).toBe(true);
+  });
+
+  it("a failed review of the head is reported as failed, not as running or missing", () => {
+    for (const status of ["failed", "error", "cancelled", "timed_out"]) {
+      const s = reviewStateOf({ reviewedSha: HEAD, complete: false, status }, HEAD, true);
+      expect(s).toMatchObject({ failed: true, inProgress: false, reviewedSha: null });
+    }
+    expect(reviewStateOf({ reviewedSha: null, complete: false, status: "failed" }, HEAD, false).failed).toBe(true);
+  });
+
+  it("a failed review of an older commit does not speak for the head", () => {
+    expect(reviewStateOf({ reviewedSha: "old0000", complete: false, status: "failed" }, HEAD, false).failed).toBe(false);
   });
 });

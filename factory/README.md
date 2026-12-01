@@ -39,15 +39,20 @@ flowchart TD
 
 | Gate | Passes when | Evidence it uses | On failure |
 |---|---|---|---|
-| Intake | the `ready-for-agent` label was added by someone with write access, and the ticket has acceptance criteria | issue timeline, collaborator permission, issue body | `agent-needs-help` + comment, nothing runs |
+| Intake | the ticket carries `ready-for-agent`, that label (as it stands now, not an earlier one that was removed) was added by someone with write access, and the ticket has acceptance criteria | issue timeline, collaborator permission, issue body | `agent-needs-help` + comment, nothing runs |
 | Investigation | the plan says the ticket fits the project | Codebase Wisdom answers with `path:line` references, posted on the issue | stop for a person |
-| Local gate (per round) | `npm run check` passes and no valid High or Medium finding is open | Qodo local review JSON, the agent's triage with evidence | fix and re-review; stop after a stall (same findings twice) or 3 rounds |
-| CI | both required jobs pass on the head commit | GitHub check runs | `fix` |
-| Qodo PR review | the latest completed review covers the head commit and leaves no open High or Medium finding | Qodo review comment, Review Resolver findings | `wait` (stale or running) or `fix` |
-| Protected paths | the PR does not touch `puzzles/*/answer.json`, `factory/**`, `.github/workflows/**`, `.pr_agent.toml`, `REVIEW.md` or `AGENTS.md` | changed files | `human`, however clean the review is |
+| Implementation | the agent reports every acceptance criterion met, with evidence | the agent's criteria report | stop for a person |
+| Local gate (per round) | `npm run check` passes and no valid High or Medium finding is open | Qodo local review JSON, the agent's triage with evidence | fix and re-review; stop after a stall (same findings twice, matched by type, file and title since Qodo re-issues ids) or 3 rounds |
+| CI | both required jobs pass on the head commit | GitHub check runs produced by GitHub Actions on that exact commit; any other app's check is ignored | `fix` |
+| Qodo PR review | the latest completed review covers the head commit and leaves no open High or Medium finding | Qodo review comment, Review Resolver findings | `wait` (stale or running), `fix`, or `human` when the review was skipped or failed |
+| Protected paths | the PR does not touch `puzzles/*/answer.json`, `factory/**`, `.github/workflows/**`, `.pr_agent.toml`, `REVIEW.md` or `AGENTS.md`, and every changed file could be listed | changed files | `human`, however clean the review is |
 | Merge | a person approves | GitHub review | — |
 
-Low findings never block. They are listed in the PR body and in the readiness comment for the maintainer.
+Low findings never block and never stop a run, whatever verdict they get. They are listed in the PR body and in the readiness comment for the maintainer.
+
+Fork pull requests are out of scope: readiness routes them to `human` ("fork pull requests are reviewed by a person") without calling Qodo, and `resolve` refuses them.
+
+If a run crashes after it took a ticket, the ticket moves to `agent-needs-help` with the error, never staying on `agent-working`. If the Qodo standards lookup fails, the issue and the PR say so. After every run that dealt with its ticket, the workflow queues another run while a ticket is still ready, because GitHub drops all but the newest waiting run.
 
 ## Run it
 
@@ -56,13 +61,17 @@ npx tsx factory/cli.ts pick                    # what would the factory take nex
 npx tsx factory/cli.ts run --issue 12          # one ticket, in a separate git worktree
 npx tsx factory/cli.ts readiness --pr 34       # print the route for a PR
 npx tsx factory/cli.ts readiness --pr 34 --post  # also post the comment and commit status
+npx tsx factory/cli.ts resolve --pr 34         # Review Resolver on the PR's open Qodo findings
 ```
+
+`--in-place` (used in CI) works in the current checkout instead of a worktree and refuses to start unless the working tree is clean, so it never commits or discards someone's own changes.
 
 Needs `gh` (logged in), `claude` (Claude Code) and the `qodo` CLI (logged in, or `QODO_API_KEY` + `QODO_BASE_URL`).
 
 ## Who can do what
 
-- The **coding agent** reads and edits the worktree, runs the project's checks and asks Qodo read-only questions. It never receives a GitHub token, so it cannot push, open PRs, approve or merge.
+- The **coding agent** reads and edits the worktree, runs the project's checks and asks Qodo read-only questions. It deletes only through git (`git rm`, `git clean -f -- <path>`), which refuses paths outside the repository. It never receives a GitHub token, so it cannot push, open PRs, approve or merge.
+- The **token** is never on disk: CI checks out with `persist-credentials: false`, the runner passes it to each fetch and push for that one command (with git hooks off), and the agent, `npm` scripts and the runner's local git commands (all of which can run code the agent wrote) start without it.
 - The **runner** does everything that leaves the machine, and only after the gates.
-- The **readiness check** runs from the default branch, so a pull request cannot change the rules it is judged by.
+- The **readiness check** runs from the default branch (`pull_request_target`, never checking out the PR's code), so a pull request cannot change the rules it is judged by.
 - A **person** labels tickets, answers `agent-needs-help`, reviews protected paths and merges.

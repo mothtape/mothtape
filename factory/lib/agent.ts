@@ -1,3 +1,4 @@
+import { withoutGitHubTokens } from "./credentials";
 import { run } from "./sh";
 
 export type AgentRun<T> = {
@@ -23,7 +24,13 @@ export type AgentOptions = {
   env?: Record<string, string>;
 };
 
-/** Tools a coding agent gets: read and edit the worktree, run the project's checks, ask Qodo read-only questions. */
+/**
+ * Tools a coding agent gets: read and edit the worktree, run the project's checks, ask Qodo
+ * read-only questions. Deleting goes through git only (`git rm` for tracked files,
+ * `git clean -f -- <path>` for untracked ones): git refuses any path outside the repository
+ * and leaves ignored files alone, so review or ticket text cannot talk the agent into
+ * deleting files elsewhere on the machine. Plain `rm` would take any path.
+ */
 export const CODING_TOOLS = [
   "Read",
   "Edit",
@@ -36,7 +43,7 @@ export const CODING_TOOLS = [
   "Bash(git diff *)",
   "Bash(git status *)",
   "Bash(git rm *)",
-  "Bash(rm *)",
+  "Bash(git clean -f -- *)",
   "Bash(qodo read *)",
 ];
 
@@ -62,8 +69,7 @@ export function runAgent<T = unknown>(prompt: string, opts: AgentOptions): Agent
   if (opts.model) args.push("--model", opts.model);
   if (opts.jsonSchema) args.push("--json-schema", JSON.stringify(opts.jsonSchema));
 
-  const env: NodeJS.ProcessEnv = { ...process.env, ...opts.env };
-  for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "FACTORY_GH_TOKEN", "GH_ENTERPRISE_TOKEN"]) delete env[k];
+  const env = withoutGitHubTokens({ ...process.env, ...opts.env });
 
   const started = Date.now();
   const r = run("claude", args, { cwd: opts.cwd, env, timeout: opts.timeoutMs ?? 30 * 60_000 });

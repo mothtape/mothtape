@@ -3,8 +3,14 @@ name: readiness
 # Re-evaluates a pull request whenever its evidence changes: CI finished,
 # Qodo commented, or new commits arrived. Posts one sticky comment and the
 # `factory/readiness` commit status: wait / fix / human / eligible.
+#
+# pull_request_target, not pull_request: a fork's pull_request run gets a read-only
+# token, so it could not post anything. pull_request_target runs this file and the
+# code from the default branch, and no step below checks out or runs the pull
+# request's code (it is only read as data through the API), so the job's secrets
+# never meet code from the PR. Fork PRs are routed to a person without a Qodo call.
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened, labeled]
   issue_comment:
     types: [created, edited]
@@ -36,7 +42,8 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      QODO_API_KEY: ${{ secrets.QODO_API_KEY }}
+      # A fork PR's own events never get the Qodo key; readiness does not need it for a fork.
+      QODO_API_KEY: ${{ !github.event.pull_request.head.repo.fork && secrets.QODO_API_KEY || '' }}
       QODO_BASE_URL: ${{ vars.QODO_BASE_URL }}
     steps:
       # Run the gate from the default branch, never from the pull request being judged:

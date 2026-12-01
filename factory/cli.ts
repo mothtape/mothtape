@@ -15,13 +15,24 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CODING_TOOLS, READ_ONLY_TOOLS, runAgent } from "./lib/agent";
-import { evaluateLocalGate, loadPolicy, type LocalGateResult } from "./lib/gate";
+import { gitAuthEnv, withoutGitHubTokens } from "./lib/credentials";
+import { criteriaProblems, evaluateLocalGate, findingKey, loadPolicy, planResolution, type LocalGateResult } from "./lib/gate";
+import { assertClean, dirtyPaths, discardChanges } from "./lib/git";
 import * as gh from "./lib/github";
-import { dismiss, localReview, markImplemented, normalizeFindings, prFindings, reviewSessionOf, standardsFor } from "./lib/qodo";
-import { assessReadiness, type Readiness } from "./lib/readiness";
+import {
+  dismiss,
+  localReview,
+  markImplemented,
+  normalizeFindings,
+  prFindings,
+  reviewSessionOf,
+  reviewStateOf,
+  standardsFor,
+} from "./lib/qodo";
+import { assessReadiness, FORK_REASON, type Readiness } from "./lib/readiness";
 import { must, run } from "./lib/sh";
 import { acceptanceCriteria, prompt, slugify } from "./lib/template";
-import type { Finding, Triage } from "./lib/types";
+import type { Finding, GatePolicy, Triage } from "./lib/types";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const RUNS_DIR = join(ROOT, ".factory", "runs");
@@ -43,6 +54,10 @@ type Intake = { ok: true; issue: gh.Issue } | { ok: false; issue: gh.Issue; reas
 
 function intake(issue: gh.Issue): Intake {
   if (issue.state !== "OPEN") return { ok: false, issue, reason: "the ticket is closed" };
+  if (!issue.labels.some((l) => l.name === gh.LABELS.ready)) {
+    return { ok: false, issue, reason: `the ticket does not carry the \`${gh.LABELS.ready}\` label` };
+  }
+  // The label that is on the ticket now must have been added by a maintainer.
   const labeler = gh.labeledBy(issue.number, gh.LABELS.ready);
   if (!labeler || !gh.canWrite(labeler)) {
     return { ok: false, issue, reason: `the \`${gh.LABELS.ready}\` label must be added by a maintainer (was: ${labeler ?? "nobody"})` };
@@ -81,6 +96,8 @@ type RunRecord = {
   outcome?: "pr-opened" | "needs-help" | "rejected-at-intake";
   reason?: string;
   standards: string[];
+  /** Set when the Qodo standards lookup failed, so the agent worked without them. */
+  standardsError?: string;
   plan?: string;
   criteria: { criterion: string; evidence: string; met: boolean }[];
   rounds: Round[];
@@ -169,8 +186,21 @@ const bullets = (xs: string[] = []) => (xs.length ? xs.map((x) => `- ${x}`).join
 
 // ---------------------------------------------------------------- the run
 
+/**
+ * Environment for a git fetch or push: the token rides along for this one command only
+ * (the checkout keeps no credentials on disk for the agent to read).
+ */
+const gitRemoteEnv = () => gitAuthEnv(process.env.GH_TOKEN || process.env.GITHUB_TOKEN, withoutGitHubTokens(process.env));
+
+/**
+ * For anything that can run code the agent wrote: npm scripts and tests, or git hooks
+ * when the runner commits. None of it gets a GitHub token.
+ */
+const npmEnv = () => withoutGitHubTokens(process.env);
+const localGitEnv = npmEnv;
+
 function prepareWorkspace(branch: string, inPlace: boolean, n: number): string {
-  must("git", ["fetch", "origin", "main"], { cwd: ROOT });
+  must("git", ["fetch", "origin", "main"], { cwd: ROOT, env: gitRemoteEnv() });
   if (inPlace) {
     must("git", ["checkout", "-B", branch, "origin/main"], { cwd: ROOT });
     return ROOT;
@@ -178,23 +208,18 @@ function prepareWorkspace(branch: string, inPlace: boolean, n: number): string {
   const dir = join(ROOT, ".factory", "work", String(n));
   run("git", ["worktree", "remove", "--force", dir], { cwd: ROOT });
   must("git", ["worktree", "add", "-B", branch, dir, "origin/main"], { cwd: ROOT });
-  must("npm", ["ci", "--no-audit", "--no-fund"], { cwd: dir });
+  must("npm", ["ci", "--no-audit", "--no-fund"], { cwd: dir, env: npmEnv() });
   return dir;
 }
 
 function runChecks(cwd: string): { ok: boolean; tail: string } {
-  const r = run("npm", ["run", "check"], { cwd, timeout: 15 * 60_000 });
+  const r = run("npm", ["run", "check"], { cwd, env: npmEnv(), timeout: 15 * 60_000 });
   return { ok: r.code === 0, tail: (r.stdout + r.stderr).split("\n").slice(-60).join("\n") };
 }
 
-function changedFiles(cwd: string): string[] {
-  return must("git", ["status", "--porcelain"], { cwd })
-    .split("\n")
-    .map((l) => l.slice(3).trim())
-    .filter((p) => p && !p.startsWith(".factory"));
-}
-
 async function runTicket(issueNo: number | undefined, inPlace: boolean): Promise<number> {
+  // Before anything else: --in-place must never commit or discard a person's own changes.
+  if (inPlace) assertClean(ROOT);
   const policy = loadPolicy();
   const repoSlug = gh.repo();
   const issue = issueNo ? gh.getIssue(issueNo) : pick();
@@ -203,6 +228,11 @@ async function runTicket(issueNo: number | undefined, inPlace: boolean): Promise
     return 0;
   }
   const n = issue.number;
+  if (!issue.labels.some((l) => l.name === gh.LABELS.ready)) {
+    // The label came off before this run started (or never was on): nothing was asked of the factory.
+    log(`ticket #${n} does not carry \`${gh.LABELS.ready}\`; nothing to do`);
+    return 0;
+  }
   const branch = `agent/${n}-${slugify(issue.title)}`;
   const rec: RunRecord = {
     issue: n,
@@ -228,14 +258,34 @@ async function runTicket(issueNo: number | undefined, inPlace: boolean): Promise
 
   log(`ticket #${n}: ${issue.title}`);
   gh.editLabels(n, [gh.LABELS.working], [gh.LABELS.ready]);
+  try {
+    return workTicket(issue, rec, policy, repoSlug, inPlace);
+  } catch (e) {
+    // A crash must never leave the ticket on agent-working, where nothing picks it up again.
+    const message = e instanceof Error ? e.message : String(e);
+    log("run crashed:", message);
+    return stopForHelp(rec, "the run crashed", "```\n" + message.slice(0, 1500) + "\n```");
+  }
+}
+
+/** Everything after the ticket is labeled agent-working. Any throw lands in runTicket's catch. */
+function workTicket(issue: gh.Issue, rec: RunRecord, policy: GatePolicy, repoSlug: string, inPlace: boolean): number {
+  const n = issue.number;
+  const branch = rec.branch;
   gh.comment(n, `Picked up by the factory (${rec.runUrl}). Branch \`${branch}\`.`);
   const cwd = prepareWorkspace(branch, inPlace, n);
 
-  // 1. Standards Qodo says apply to this ticket.
+  // 1. Standards Qodo says apply to this ticket. A failed lookup is recorded and shown on the
+  //    issue and in the PR, so it is never mistaken for "no standards apply".
   const std = standardsFor(cwd, repoSlug, issue.title, issue.body);
   rec.standards = std.ok ? normalizeStandards(std.raw) : [];
-  const standards = rec.standards.length ? bullets(rec.standards) : "(none returned)";
-  log(`standards: ${rec.standards.length}`);
+  if (!std.ok) rec.standardsError = (std.stderr.trim() || "no output").slice(0, 500);
+  const standards = rec.standardsError
+    ? "(the Qodo standards lookup FAILED, so none are listed; follow AGENTS.md)"
+    : rec.standards.length
+      ? bullets(rec.standards)
+      : "(none returned)";
+  log(rec.standardsError ? `standards lookup FAILED: ${rec.standardsError}` : `standards: ${rec.standards.length}`);
 
   // 2. Investigate before building (Codebase Wisdom).
   const inv = runAgent<Plan>(prompt("investigate", { ...ticketValues(issue), standards }), {
@@ -252,6 +302,7 @@ async function runTicket(issueNo: number | undefined, inPlace: boolean): Promise
     n,
     [
       "### Factory investigation",
+      rec.standardsError ? `> **Warning:** the Qodo standards lookup failed, so this run has no project standards: \`${oneLine(rec.standardsError)}\`` : "",
       `**Fits the project:** ${plan.fits ? "yes" : "no"}`,
       "**Reuse**",
       bullets(plan.reuse),
@@ -263,7 +314,9 @@ async function runTicket(issueNo: number | undefined, inPlace: boolean): Promise
       bullets(plan.plan),
       "**Unknowns**",
       bullets(plan.unknowns),
-    ].join("\n"),
+    ]
+      .filter(Boolean)
+      .join("\n"),
   );
   if (!plan.fits) return stopForHelp(rec, "the investigation says the ticket does not fit the project as written", bullets(plan.criteriaIssues));
 
@@ -277,7 +330,9 @@ async function runTicket(issueNo: number | undefined, inPlace: boolean): Promise
   rec.costUsd += impl.costUsd;
   if (!impl.ok || !impl.structured) return stopForHelp(rec, "the implementation step failed", impl.error ?? "");
   rec.criteria = impl.structured.criteria;
-  if (changedFiles(cwd).length === 0) return stopForHelp(rec, "the agent finished without changing any file");
+  const unmet = criteriaProblems(acceptanceCriteria(issue.body), rec.criteria);
+  if (unmet.length) return stopForHelp(rec, "the agent does not show every acceptance criterion met", bullets(unmet));
+  if (dirtyPaths(cwd).length === 0) return stopForHelp(rec, "the agent finished without changing any file");
 
   // 4. Local quality gate: checks + Qodo review of uncommitted changes, fix, repeat.
   const history: string[][] = [];
@@ -308,7 +363,7 @@ async function runTicket(issueNo: number | undefined, inPlace: boolean): Promise
       return stopForHelp(rec, gateReason(result), findingsTable(result.mustFix.concat(result.forHuman)));
     }
 
-    history.push(result.mustFix.map((f) => f.id));
+    history.push(result.mustFix.map(findingKey));
     const fix = runAgent<Fix>(
       prompt("fix", {
         number: n,
@@ -325,16 +380,16 @@ async function runTicket(issueNo: number | undefined, inPlace: boolean): Promise
     if (!fix.ok || !fix.structured) return stopForHelp(rec, "the fix step failed", fix.error ?? "");
     for (const t of fix.structured.triage) {
       const f = findings.find((x) => x.id === t.id);
-      if (f) memory.set(key(f), t);
+      if (f) memory.set(findingKey(f), t);
     }
     rec.rounds.at(-1)!.triage = fix.structured.triage;
   }
   if (!result || result.status !== "pass") return stopForHelp(rec, "the quality gate was not met");
 
   // 5. Commit, push, open the PR. Only the runner can do this.
-  must("git", ["add", "-A", "--", ".", ":!.factory-review-context.json"], { cwd });
-  must("git", ["commit", "-m", `${commitType(issue)}: ${issue.title} (#${n})`, "-m", `Factory run: ${rec.runUrl}`], { cwd });
-  must("git", ["push", "--force-with-lease", "-u", "origin", branch], { cwd });
+  must("git", ["add", "-A", "--", ".", ":!.factory-review-context.json"], { cwd, env: localGitEnv() });
+  must("git", ["commit", "-m", `${commitType(issue)}: ${issue.title} (#${n})`, "-m", `Factory run: ${rec.runUrl}`], { cwd, env: localGitEnv() });
+  must("git", ["push", "--force-with-lease", "-u", "origin", branch], { cwd, env: gitRemoteEnv() });
   rec.outcome = "pr-opened";
   rec.finishedAt = new Date().toISOString();
   rec.pr = gh.createPull({ branch, title: issue.title, body: prBody(issue, rec, result, impl.structured.summary), labels: ["agent-pr"] });
@@ -344,11 +399,9 @@ async function runTicket(issueNo: number | undefined, inPlace: boolean): Promise
   return 0;
 }
 
-const key = (f: Finding) => `${f.kind}|${f.file ?? ""}|${f.title.toLowerCase()}`;
-
 function remapTriage(findings: Finding[], memory: Map<string, Triage>): Triage[] {
   return findings.flatMap((f) => {
-    const t = memory.get(key(f));
+    const t = memory.get(findingKey(f));
     return t ? [{ ...t, id: f.id }] : [];
   });
 }
@@ -366,9 +419,13 @@ function gateReason(r: LocalGateResult): string {
   }
 }
 
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+/** Text made safe for one markdown table cell. */
+const cell = (s: string, max = 240) => oneLine(s).replace(/\|/g, "\\|").slice(0, max);
+
 function findingsTable(fs: Finding[]): string {
   if (!fs.length) return "";
-  return ["| Severity | Type | Finding | Where |", "|---|---|---|---|", ...fs.map((f) => `| ${f.severity} | ${f.kind} | ${f.title.replace(/\|/g, "\\|")} | ${f.file ? `\`${f.file}${f.line ? `:${f.line}` : ""}\`` : ""} |`)].join("\n");
+  return ["| Severity | Type | Finding | Where |", "|---|---|---|---|", ...fs.map((f) => `| ${f.severity} | ${f.kind} | ${cell(f.title, 300)} | ${f.file ? `\`${f.file}${f.line ? `:${f.line}` : ""}\`` : ""} |`)].join("\n");
 }
 
 function prBody(issue: gh.Issue, rec: RunRecord, gate: LocalGateResult, summary: string): string {
@@ -383,6 +440,9 @@ function prBody(issue: gh.Issue, rec: RunRecord, gate: LocalGateResult, summary:
     "",
     `**Ticket:** ${issue.url}`,
     "",
+    rec.standardsError
+      ? `> **Warning:** the Qodo standards lookup failed, so this work was done without the project's review standards. Check it against them by hand.\n> \`${oneLine(rec.standardsError)}\`\n`
+      : "",
     summary,
     "",
     "### Acceptance criteria",
@@ -399,7 +459,7 @@ function prBody(issue: gh.Issue, rec: RunRecord, gate: LocalGateResult, summary:
     gate.disputed.length ? `**Disputed with evidence:**\n${findingsTable(gate.disputed)}` : "",
     gate.flagged.length ? `**Low findings for the maintainer:**\n${findingsTable(gate.flagged)}` : "",
     "",
-    `Standards applied: ${rec.standards.length ? rec.standards.length : "none returned"}. Factory run: ${rec.runUrl}`,
+    `Standards applied: ${rec.standardsError ? "none, the lookup FAILED" : rec.standards.length || "none returned"}. Factory run: ${rec.runUrl}`,
     "",
     "<details><summary>Run record</summary>",
     "",
@@ -451,29 +511,41 @@ function reviewInProgress(n: number): boolean {
   return qodo.some((c) => /review (is )?in progress|reviewing this (pr|pull request)/i.test(c.body));
 }
 
-function readiness(n: number, post: boolean): Readiness {
-  const policy = loadPolicy();
-  const pr = gh.getPull(n);
+function assessPull(pr: gh.PullRequest, policy: GatePolicy): Readiness {
+  if (pr.isCrossRepository) {
+    // Out of the factory's scope: a person reviews it. No Qodo call, no evidence gathering.
+    const review = { reviewedSha: null, skipped: false, failed: false, inProgress: false };
+    return assessReadiness(
+      { headSha: pr.headRefOid, fork: true, checks: [], review, findings: [], changedFiles: [], changedFileCount: 0 },
+      policy,
+    );
+  }
   const found = prFindings(ROOT, pr.url);
   const session = found.ok ? reviewSessionOf(found.raw) : { reviewedSha: null, complete: false, status: null };
-  const review = {
-    reviewedSha: session.complete ? session.reviewedSha : null,
-    skipped: session.status === "skipped",
-    // A finished review of the head commit settles it; a progress comment only matters while
-    // the stored session is unfinished or covers an older commit.
-    inProgress: session.complete
-      ? session.reviewedSha !== pr.headRefOid && reviewInProgress(n)
-      : /run|progress|queue|pending|start/i.test(session.status ?? "") || reviewInProgress(n),
-  };
+  const review = reviewStateOf(session, pr.headRefOid, reviewInProgress(pr.number));
   const findings = found.ok ? normalizeFindings(found.raw, policy.local_review.unknown_severity_as) : [];
   const assessed = assessReadiness(
-    { headSha: pr.headRefOid, checks: gh.checkRuns(pr.headRefOid), review, findings, changedFiles: pr.files.map((f) => f.path) },
+    {
+      headSha: pr.headRefOid,
+      fork: false,
+      checks: gh.checkRuns(pr.headRefOid),
+      review,
+      findings,
+      changedFiles: gh.pullFiles(pr.number),
+      changedFileCount: pr.changedFiles,
+    },
     policy,
   );
   // Fail closed: without Qodo's data the PR cannot be called ready.
-  const r: Readiness = found.ok
+  return found.ok
     ? assessed
     : { route: "wait", reasons: ["Qodo review data could not be read", ...assessed.reasons], flagged: assessed.flagged };
+}
+
+function readiness(n: number, post: boolean): Readiness {
+  const policy = loadPolicy();
+  const pr = gh.getPull(n);
+  const r = assessPull(pr, policy);
   if (post) {
     const icon = { wait: "⏳", fix: "🔧", human: "🙋", eligible: "✅" }[r.route];
     gh.upsertComment(
@@ -506,6 +578,13 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
   if (decisionsFile && !existsSync(decisionsFile)) throw new Error(`decisions file not found: ${decisionsFile}`);
   const decisions = decisionsFile ? readFileSync(decisionsFile, "utf8").trim() : "none yet";
   const pr = gh.getPull(n);
+  if (pr.isCrossRepository) {
+    // A fork's branch name can match a branch here (even main); never fetch or push it.
+    log(`PR #${n} comes from a fork. The Review Resolver only works on branches in this repository: ${FORK_REASON}.`);
+    return 2;
+  }
+  // --in-place must never commit or discard a person's own changes.
+  if (inPlace) assertClean(ROOT);
   const found = prFindings(ROOT, pr.url);
   if (!found.ok) {
     log("could not read Qodo findings:", found.stderr.slice(0, 300));
@@ -518,7 +597,7 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
   }
   log(`PR #${n}: ${open.length} open finding(s)`);
 
-  must("git", ["fetch", "origin", pr.headRefName], { cwd: ROOT });
+  must("git", ["fetch", "origin", pr.headRefName], { cwd: ROOT, env: gitRemoteEnv() });
   let cwd = ROOT;
   if (inPlace) {
     must("git", ["checkout", "-B", pr.headRefName, `origin/${pr.headRefName}`], { cwd: ROOT });
@@ -526,7 +605,7 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
     cwd = join(ROOT, ".factory", "work", `pr-${n}`);
     run("git", ["worktree", "remove", "--force", cwd], { cwd: ROOT });
     must("git", ["worktree", "add", "-B", pr.headRefName, cwd, `origin/${pr.headRefName}`], { cwd: ROOT });
-    must("npm", ["ci", "--no-audit", "--no-fund"], { cwd });
+    must("npm", ["ci", "--no-audit", "--no-fund"], { cwd, env: npmEnv() });
   }
 
   const fix = runAgent<Fix>(
@@ -550,42 +629,69 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
     return 2;
   }
 
-  const triage = fix.structured.triage;
-  const valid = triage.filter((t) => t.verdict === "valid").map((t) => t.id);
-  const invalid = triage.filter((t) => t.verdict === "invalid");
-  const human = triage.filter((t) => t.verdict === "needs-human");
+  const { triage, changes } = fix.structured;
+  const plan = planResolution(open, triage, policy);
+  // A finding only counts as fixed when the agent actually changed something.
+  const changed = plan.fixed.length > 0 && dirtyPaths(cwd).length > 0;
+  const unfixed = changed ? [] : plan.fixed;
 
-  if (!valid.length) {
-    // Nothing was fixed, so nothing is pushed: drop any scratch work the agent left behind.
-    run("git", ["checkout", "--", "."], { cwd });
-    run("git", ["clean", "-fd", "-e", ".factory-review-context.json"], { cwd });
-  } else if (changedFiles(cwd).length) {
-    must("git", ["add", "-A", "--", ".", ":!.factory-review-context.json"], { cwd });
-    must("git", ["commit", "-m", `fix: address Qodo review findings on #${n}`, "-m", fix.structured.changes], { cwd });
-    must("git", ["push", "origin", `HEAD:${pr.headRefName}`], { cwd });
+  if (!changed) {
+    // Nothing was fixed, so nothing is pushed: drop everything the agent left behind,
+    // staged deletions included.
+    discardChanges(cwd);
+  } else {
+    must("git", ["add", "-A", "--", ".", ":!.factory-review-context.json"], { cwd, env: localGitEnv() });
+    must("git", ["commit", "-m", `fix: address Qodo review findings on #${n}`, "-m", changes], { cwd, env: localGitEnv() });
+    must("git", ["push", "origin", `HEAD:${pr.headRefName}`], { cwd, env: gitRemoteEnv() });
   }
-  if (valid.length) markImplemented(cwd, pr.url, valid, fix.structured.changes.slice(0, 900));
-  for (const t of invalid) dismiss(cwd, pr.url, [t.id], t.evidence.slice(0, 900));
 
-  const row = (t: Triage) => {
-    const f = open.find((x) => x.id === t.id);
-    return `| ${f?.severity ?? "?"} | ${f?.title.replace(/\|/g, "\|") ?? t.id} | ${t.verdict} | ${t.evidence.replace(/\n/g, " ").replace(/\|/g, "\|").slice(0, 240)} |`;
+  // Record each outcome in Qodo, and keep what Qodo refused: a failed update must not read as done.
+  const notRecorded = new Map<string, string>();
+  const record = (ids: string[], call: () => { ok: boolean; stderr: string }) => {
+    const r = call();
+    if (!r.ok) for (const id of ids) notRecorded.set(id, oneLine(r.stderr) || "the Qodo CLI failed");
   };
+  if (changed) {
+    const ids = plan.fixed.map((f) => f.id);
+    record(ids, () => markImplemented(cwd, pr.url, ids, changes.slice(0, 900)));
+  }
+  for (const { finding, triage: t } of plan.dismissed) {
+    record([finding.id], () => dismiss(cwd, pr.url, [finding.id], t.evidence.slice(0, 900)));
+  }
+
+  const evidenceOf = (f: Finding) => triage.find((t) => t.id === f.id)?.evidence ?? "";
+  const rows: [Finding, string][] = [
+    ...plan.fixed.map((f): [Finding, string] => [f, changed ? "fixed" : "called valid, but nothing changed"]),
+    ...plan.dismissed.map(({ finding }): [Finding, string] => [finding, "invalid, dismissed"]),
+    ...plan.forHuman.map((f): [Finding, string] => [f, "needs a person"]),
+    ...plan.untriaged.map((f): [Finding, string] => [f, "no verdict from the agent"]),
+    ...plan.flagged.map((f): [Finding, string] => [f, "low: left open for the maintainer"]),
+  ];
+  const row = ([f, decision]: [Finding, string]) => {
+    const failed = notRecorded.get(f.id);
+    const shown = failed ? `${decision}, NOT recorded in Qodo (${failed})` : decision;
+    return `| ${f.severity} | ${cell(f.title, 300)} | ${cell(shown)} | ${cell(evidenceOf(f))} |`;
+  };
+  const needsPerson = plan.forHuman.length + plan.untriaged.length + unfixed.length + notRecorded.size;
   gh.comment(
     n,
     [
       "### Review Resolver",
       "| Severity | Finding | Decision | Evidence |",
       "|---|---|---|---|",
-      ...triage.map(row),
-      "",
-      `**Changed:** ${fix.structured.changes}`,
-      human.length ? `\n**Needs a person:** ${human.length} finding(s) above need a product decision.` : "",
-      "\n`npm run check` passed before the push. Qodo re-reviews the new head; readiness updates when it lands.",
-    ].join("\n"),
+      ...rows.map(row),
+      `\n**Changed:** ${changed ? changes : "nothing was pushed."}`,
+      plan.forHuman.length ? `\n**Needs a person:** ${plan.forHuman.length} finding(s) above need a product decision.` : "",
+      plan.untriaged.length ? `\n**Needs a person:** the agent returned no verdict for ${plan.untriaged.length} blocking finding(s) above.` : "",
+      unfixed.length ? `\n**Needs a person:** ${unfixed.length} finding(s) were called valid but the agent changed nothing.` : "",
+      notRecorded.size ? `\n**Needs a person:** Qodo did not record ${notRecorded.size} decision(s) above; they are still open there.` : "",
+      changed ? "\n`npm run check` passed before the push. Qodo re-reviews the new head; readiness updates when it lands." : "",
+    ]
+      .filter(Boolean)
+      .join("\n"),
   );
-  if (human.length) gh.editLabels(n, ["agent-needs-help"]);
-  return human.length ? 2 : 0;
+  if (needsPerson) gh.editLabels(n, [gh.LABELS.needsHelp]);
+  return needsPerson ? 2 : 0;
 }
 
 // ---------------------------------------------------------------- main
