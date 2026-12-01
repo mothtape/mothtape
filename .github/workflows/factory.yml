@@ -55,8 +55,8 @@ jobs:
       - run: npm ci
       - name: Install Claude Code and the Qodo CLI
         run: |
-          npm install -g @anthropic-ai/claude-code
-          curl -fsSL https://get.qodo.ai | sh
+          npm install -g @anthropic-ai/claude-code@2.1.333
+          sh factory/install-qodo.sh
           echo "$HOME/.qodo/bin" >> "$GITHUB_PATH"
       - name: Identify the factory
         run: |

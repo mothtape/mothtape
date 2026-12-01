@@ -34,7 +34,6 @@ export function failedRequiredJobs(checks: CheckRun[], required: string[], headS
 }
 
 const TIMESTAMP = /^\d{4}-\d\d-\d\dT[\d:.]+Z ?/;
-// eslint-disable-next-line no-control-regex
 const ANSI = /\u001b\[[0-9;]*m/g;
 const MARKER = /##\[error\]|\berror\b|\bfail(ed|ure)?\b|✘|×|\bexpected\b|\breceived\b|timed? ?out|exit code [1-9]/i;
 

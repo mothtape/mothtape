@@ -59,7 +59,7 @@ jobs:
       - run: npm ci
       - name: Install the Qodo CLI
         run: |
-          curl -fsSL https://get.qodo.ai | sh
+          sh factory/install-qodo.sh
           echo "$HOME/.qodo/bin" >> "$GITHUB_PATH"
       - name: Resolve the pull request
         id: pr
