@@ -135,3 +135,30 @@ export function pushCommit(opts: PushOptions): void {
     rmSync(gitDir, { recursive: true, force: true });
   }
 }
+
+/** Paths of the worktrees that have `branch` checked out, from `git worktree list --porcelain`. */
+export function worktreesHolding(porcelain: string, branch: string): string[] {
+  const out: string[] = [];
+  let path: string | null = null;
+  for (const line of porcelain.split(/\r?\n/)) {
+    if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
+    else if (line === `branch refs/heads/${branch}` && path) out.push(path);
+    else if (line === "") path = null;
+  }
+  return out;
+}
+
+/**
+ * Removes every worktree (other than `keep`) that has `branch` checked out, so a new
+ * worktree for the same branch can be created. A finished run leaves its worktree behind;
+ * without this the Review Resolver could not check out that run's branch.
+ */
+export function releaseBranch(root: string, branch: string, keep?: string): string[] {
+  const holders = worktreesHolding(localGit(root, ["worktree", "list", "--porcelain"]), branch).filter(
+    (p) => !keep || p.replace(/\\/g, "/") !== keep.replace(/\\/g, "/"),
+  );
+  for (const p of holders) tryLocalGit(root, ["worktree", "remove", "--force", p]);
+  tryLocalGit(root, ["worktree", "prune"]);
+  return holders;
+}
+

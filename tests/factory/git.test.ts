@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CODING_TOOLS } from "../../factory/lib/agent";
-import { assertClean, commitAll, dirtyPaths, discardChanges, objectStore, pushCommit, RUNNER_PATHS } from "../../factory/lib/git";
+import { assertClean, commitAll, dirtyPaths, discardChanges, objectStore, pushCommit, RUNNER_PATHS , worktreesHolding } from "../../factory/lib/git";
 import { must, run } from "../../factory/lib/sh";
 
 let root: string;
@@ -212,5 +212,27 @@ describe("the agent's delete tools stay inside the worktree", () => {
     writeFileSync(join(repo, ".env"), "SECRET=1\n");
     must("git", ["clean", "-f", "--", "."], { cwd: repo });
     expect(existsSync(join(repo, ".env"))).toBe(true);
+  });
+});
+
+describe("worktreesHolding", () => {
+  it("finds the worktree that has a branch checked out", () => {
+    const porcelain = [
+      "worktree C:/repo",
+      "HEAD abc",
+      "detached",
+      "",
+      "worktree C:/repo/.factory/work/8",
+      "HEAD def",
+      "branch refs/heads/agent/8-mcp",
+      "",
+      "worktree C:/repo/.factory/work/pr-11",
+      "HEAD 123",
+      "branch refs/heads/feat/factory-runner",
+      "",
+    ].join("\n");
+    expect(worktreesHolding(porcelain, "agent/8-mcp")).toEqual(["C:/repo/.factory/work/8"]);
+    expect(worktreesHolding(porcelain, "agent/8")).toEqual([]);
+    expect(worktreesHolding(porcelain, "main")).toEqual([]);
   });
 });

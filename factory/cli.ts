@@ -17,18 +17,7 @@ import { join, resolve } from "node:path";
 import { CODING_TOOLS, READ_ONLY_TOOLS, runAgent } from "./lib/agent";
 import { withoutGitHubTokens } from "./lib/credentials";
 import { criteriaProblems, evaluateLocalGate, findingKey, loadPolicy, planResolution, type LocalGateResult } from "./lib/gate";
-import {
-  assertClean,
-  commitAll,
-  dirtyPaths,
-  discardChanges,
-  fetchBranch,
-  localGit,
-  objectStore,
-  pushCommit,
-  trackedCommit,
-  tryLocalGit,
-} from "./lib/git";
+import { assertClean, commitAll, dirtyPaths, discardChanges, fetchBranch, localGit, objectStore, pushCommit, releaseBranch, trackedCommit, tryLocalGit } from "./lib/git";
 import * as gh from "./lib/github";
 import { dismiss, installQodoSkills, localReview, markImplemented, normalizeFindings, prFindings, reviewSessionOf, reviewStateOf, standardsFor } from "./lib/qodo";
 import { assessReadiness, FORK_REASON, type Readiness } from "./lib/readiness";
@@ -219,6 +208,7 @@ function prepareWorkspace(branch: string, inPlace: boolean, n: number, repoSlug:
   } else {
     cwd = join(ROOT, ".factory", "work", String(n));
     tryLocalGit(ROOT, ["worktree", "remove", "--force", cwd]);
+    releaseBranch(ROOT, branch);
     localGit(ROOT, ["worktree", "add", "-B", branch, cwd, "origin/main"]);
     must("npm", ["ci", "--no-audit", "--no-fund"], { cwd, env: npmEnv() });
   }
@@ -622,6 +612,8 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
   } else {
     cwd = join(ROOT, ".factory", "work", `pr-${n}`);
     tryLocalGit(ROOT, ["worktree", "remove", "--force", cwd]);
+    const released = releaseBranch(ROOT, pr.headRefName);
+    if (released.length) log(`released ${pr.headRefName} from ${released.join(", ")}`);
     localGit(ROOT, ["worktree", "add", "-B", pr.headRefName, cwd, `origin/${pr.headRefName}`]);
     must("npm", ["ci", "--no-audit", "--no-fund"], { cwd, env: npmEnv() });
   }
