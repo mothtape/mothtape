@@ -66,20 +66,21 @@ What you need, from a clean checkout:
 
 | Tool | Why | How |
 |---|---|---|
-| Node 22.13+ and `npm ci` | the project and the runner (`npx tsx factory/cli.ts`) | — |
-| GitHub CLI `gh`, logged in with write access to the repository | reads tickets, opens PRs, posts readiness | `gh auth login`; check with `gh auth status` |
-| Claude Code CLI `claude` | the coding agent, run headless | `npm install -g @anthropic-ai/claude-code@2.1.333`, then `claude` once to log in (or set `CLAUDE_CODE_OAUTH_TOKEN`). **Uses your Claude plan or API credit.** |
-| Qodo CLI `qodo` 2.9.1 | local review, standards, Codebase Wisdom, PR findings | Linux/macOS: `sh factory/install-qodo.sh` (pinned version, sha256-checked) and add `~/.qodo/bin` to `PATH`. Windows: Qodo's own installer. Then `qodo login`, or set `QODO_API_KEY` (Qodo portal → API keys) and `QODO_BASE_URL=https://sdk.qodo.ai`. **Needs a Qodo account; the trial has 100 reviews a day.** |
+| Node 22.13+ and `npm ci` | the project and the runner (`npx tsx factory/cli.ts`) | `npm ci` may warn that `esbuild`'s install script is not in `allowScripts`; that is harmless here |
+| GitHub CLI `gh`, logged in with write access to the repository | reads tickets, opens PRs, posts readiness | `gh auth login` with the `repo` and `workflow` scopes; check with `gh auth status`. In a fork, also `gh repo set-default` |
+| Claude Code CLI `claude` | the coding agent, run headless | `npm install -g @anthropic-ai/claude-code@2.1.333` (the version CI pins; newer ones are untested), then run `claude` once to log in, or set `CLAUDE_CODE_OAUTH_TOKEN`. **Uses your Claude plan or API credit.** |
+| Qodo CLI `qodo` 2.9.1 | local review, standards, Codebase Wisdom, PR findings | **Linux/macOS:** `sh factory/install-qodo.sh` (downloads the pinned release and checks its sha256), then add `~/.qodo/bin` to `PATH`. **Windows:** download `https://get.qodo.ai/releases/2.9.1/qodo.mjs` to `%USERPROFILE%\.qodoin\qodo.mjs`, compare `certutil -hashfile %USERPROFILE%\.qodoin\qodo.mjs SHA256` with `QODO_SHA256` in `factory/install-qodo.sh`, and run it as `node %USERPROFILE%\.qodoin\qodo.mjs` (the runner finds it there by itself). Then `qodo login`, or set `QODO_API_KEY` (Qodo portal → API keys) and `QODO_BASE_URL=https://sdk.qodo.ai`. **Needs a Qodo account; the trial has 100 reviews a day.** |
 
-Check it without changing anything:
+Check it without changing anything. Run these in order; each comment shows what success looks like:
 
 ```sh
-gh auth status
-claude --version
-qodo whoami                                  # or: qodo read whoami --json
-npm run check                                # the project's own gate
-npx tsx factory/cli.ts pick                  # read-only: which ticket the factory would take next, and whether it passes intake
-npx tsx factory/cli.ts readiness --pr 16     # read-only: route a merged PR; nothing is posted without --post
+gh auth status                               # "Logged in to github.com account …"
+claude --version                             # "2.1.333 (Claude Code)"
+qodo --version                               # "2.9.1"; "command not found" means ~/.qodo/bin is not on PATH yet
+qodo whoami                                  # your Qodo account and https://sdk.qodo.ai
+npm run check                                # ends with "✓" for every puzzle in verify:puzzles
+npx tsx factory/cli.ts pick                  # "nothing to do", or the ticket it would take and its intake result
+npx tsx factory/cli.ts readiness --pr 16     # JSON with "route"; nothing is posted without --post. In a fork, use one of your PR numbers
 ```
 
 A safe first run: write an issue with the **Ticket** form (it has an *Acceptance criteria* section), add the `ready-for-agent` label yourself (the label must come from someone with write access), then `npx tsx factory/cli.ts run --issue <N>`. The run creates a branch and a PR, comments on the issue, and spends agent and Qodo credits. It never merges.
