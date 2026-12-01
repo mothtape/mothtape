@@ -195,22 +195,46 @@ export function dismiss(cwd: string, ids: string[], explanation: string, reason:
 /** The Qodo review standards relevant to a ticket (Get Rules). */
 export function standardsFor(cwd: string, repoSlug: string, title: string, body: string): QodoCall {
   const query = `Name: ${title}\nContent: ${body.slice(0, 3000)}`;
-  return call(["read", "rules", "search", "--query", query, "--top-k", "20", "--scopes", `/${repoSlug}/`, "--json"], cwd);
+  const scope = `/${repoSlug}/`;
+  const named = call(["read", "rules", "search", "--query", query, "--top-k", "20", "--scopes", scope, "--json"], cwd);
+  if (named.ok || !/unknown option/i.test(named.stderr)) return named;
+  // On the first cloud run a freshly installed CLI rejected the named flags
+  // ("unknown option '--query'") although the tool exists. `--args` is the CLI's
+  // schema-free form of the same call, so try it once before calling the lookup failed.
+  const viaArgs = call(["read", "rules", "search", "--args", JSON.stringify({ query, top_k: 20, scopes: [scope] }), "--json"], cwd);
+  return viaArgs.ok ? viaArgs : { ...viaArgs, stderr: `${named.stderr.trim()} | retried with --args: ${viaArgs.stderr.trim()}` };
 }
 
 /** The Agentic Toolbox skills the factory's agents use. */
 export const QODO_SKILLS = ["qodo-codebase-wisdom", "qodo-review", "qodo-review-resolver", "qodo-get-rules"];
 
+export type SkillFailure = { name: string; reason: string };
+
+/** The last meaningful line of CLI output: no colour codes, box-drawing marks, blank or `trace <id>` lines. */
+export function lastLine(text: string): string {
+  const lines = text
+    .replace(/\u001b\[[0-9;]*m/g, "")
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^[\s│●■◆▲]+/u, "").trim())
+    .filter((l) => l && !/^trace [0-9a-f]+$/i.test(l));
+  return lines.at(-1) ?? "";
+}
+
 /**
  * Installs the Qodo skills into a checkout for Claude Code (project scope, so they travel
- * with the worktree and never touch a person's global setup). Returns the skills that
- * failed, so a run can say exactly which tools its agent did not have.
+ * with the worktree and never touch a person's global setup). A skill counts as installed
+ * when its SKILL.md is on disk afterwards, whatever the installer printed: on the first
+ * cloud run the old check (matching words like "not available" in the output) called all
+ * four missing. Each failure carries the installer's last line, so the run record says why.
  */
-export function installQodoSkills(cwd: string): string[] {
+export function installQodoSkills(cwd: string): SkillFailure[] {
   const [cmd, pre] = qodoCommand();
-  return QODO_SKILLS.filter((name) => {
+  const failed: SkillFailure[] = [];
+  for (const name of QODO_SKILLS) {
     const r = run(cmd, [...pre, "skills", "install", name, "--project", "--agent", "claude-code", "--yes"], { cwd, timeout: 5 * 60_000 });
-    return r.code !== 0 || /could not verify|not available/i.test(r.stdout + r.stderr);
-  });
+    if (existsSync(join(cwd, ".claude", "skills", name, "SKILL.md"))) continue;
+    failed.push({ name, reason: lastLine(r.stderr) || lastLine(r.stdout) || `exit ${r.code}` });
+  }
+  return failed;
 }
 

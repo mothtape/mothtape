@@ -55,7 +55,8 @@ jobs:
       - run: npm ci
       - name: Install Claude Code and the Qodo CLI
         run: |
-          npm install -g @anthropic-ai/claude-code@2.1.333
+          # npm 11 skips install scripts unless allowed; Claude Code needs its postinstall.
+          npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.333
           sh factory/install-qodo.sh
           echo "$HOME/.qodo/bin" >> "$GITHUB_PATH"
       - name: Identify the factory
@@ -63,6 +64,9 @@ jobs:
           git config user.name "mothtape-factory"
           git config user.email "factory@users.noreply.github.com"
           qodo read whoami --json
+          # Load the managed-tool catalog now: on the first cloud run a cold CLI rejected
+          # `read rules search --query` (the runner also retries with --args).
+          qodo tools help --json > /dev/null
       - name: Run one ticket
         id: run
         env:

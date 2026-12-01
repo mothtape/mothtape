@@ -83,7 +83,11 @@ const COMMIT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
 /** Commits every change dirtyPaths lists (the runner's own files stay out) and returns the commit id. */
 export function commitAll(cwd: string, messages: string[]): string {
-  localGit(cwd, ["add", "-A", "--", ".", ...RUNNER_PATHS.map((p) => `:(exclude)${p}`)]);
+  // Stage everything, then take the runner's own paths back out. Excluding them in the
+  // pathspec instead makes `git add` fail as soon as .gitignore lists one of them ("The
+  // following paths are ignored"), which crashed the first cloud run (#19).
+  localGit(cwd, ["add", "-A", "--", "."]);
+  localGit(cwd, ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ...RUNNER_PATHS]);
   localGit(cwd, ["commit", "-q", ...messages.flatMap((m) => ["-m", m])]);
   const sha = localGit(cwd, ["rev-parse", "HEAD"]).trim();
   if (!COMMIT_ID.test(sha)) throw new Error(`git rev-parse HEAD did not return a commit id: ${sha.slice(0, 80)}`);

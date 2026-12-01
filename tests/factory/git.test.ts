@@ -122,6 +122,21 @@ describe("commitAll", () => {
     expect(must("git", ["show", "--name-only", "--format=", sha], { cwd: repo }).trim().split("\n")).toEqual(listed);
     expect(listed).toEqual(["edited.txt"]);
   });
+
+  it("still commits when .gitignore lists the runner's own paths (the first cloud run crashed here)", () => {
+    writeFileSync(join(repo, ".gitignore"), "/.factory/\n/.factory-review-context.json\n/.claude/skills/qodo-*/\n/skills-lock.json\n");
+    git("add", ".gitignore");
+    git("commit", "-q", "-m", "ignore runner paths");
+    writeFileSync(join(repo, "edited.txt"), "agent edit\n");
+    writeFileSync(join(repo, ".factory-review-context.json"), "{}\n");
+    writeFileSync(join(repo, "skills-lock.json"), "{}\n");
+    mkdirSync(join(repo, ".claude", "skills", "qodo-review"), { recursive: true });
+    writeFileSync(join(repo, ".claude", "skills", "qodo-review", "SKILL.md"), "# skill\n");
+
+    const sha = commitAll(repo, ["fix: x"]);
+
+    expect(must("git", ["show", "--name-only", "--format=", sha], { cwd: repo }).trim().split("\n")).toEqual(["edited.txt"]);
+  });
 });
 
 describe("pushCommit", () => {
