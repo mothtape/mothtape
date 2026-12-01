@@ -33,7 +33,18 @@ function rowClass(line: DiffLine, selected: boolean, answer: boolean): string {
   return `${base} ${tone} ${ring}`;
 }
 
-export function GuessBoard({ puzzleId, diff }: { puzzleId: string; diff: DiffFile[] }) {
+type BoardProps = { puzzleId: string; diff: DiffFile[] };
+
+/**
+ * Every piece of board state belongs to one puzzle. Cache Components keeps `/` mounted
+ * across navigations and refreshes, so a new puzzleId arrives as a prop change; keying
+ * by it gives the new puzzle a fresh board instead of the old one's tries and reveal.
+ */
+export function GuessBoard(props: BoardProps) {
+  return <Board key={props.puzzleId} {...props} />;
+}
+
+function Board({ puzzleId, diff }: BoardProps) {
   const [pick, setPick] = useState<Pick | null>(null);
   const [type, setType] = useState<FindingType | null>(null);
   const [last, setLast] = useState<Verdict | null>(null);
