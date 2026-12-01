@@ -272,6 +272,16 @@ export const GATES: Gate[] = [
   { name: "Sealed", short: "Sealed", dur: "09:14", sub: () => "answer key hashed" },
 ];
 
+/**
+ * How gate `k` reads on the rail at `step`: `past` once the run has moved beyond it, `active` (the
+ * current step) while the replay is on it. Once sealed, the final gate is both: done, and still where
+ * the replay is.
+ */
+export function gateCue(step: number, k: number): { past: boolean; active: boolean } {
+  const st = STEPS[step]!;
+  return { past: k < st.gate || (st.id === "seal" && k === GATES.length - 1), active: k === st.gate };
+}
+
 /** What clicking a gate opens: the artifact that gate produced. */
 export const ARTIFACTS: { k: string; t: string; body: ReactNode }[] = [
   {

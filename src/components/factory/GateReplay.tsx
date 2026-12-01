@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { useReducedMotion } from "../useReducedMotion";
 import { classNames } from "../cx";
 import s from "./factory.module.css";
-import { ARTIFACTS, GATES, ROWS, STEPS, stepIndex } from "./replayScript";
+import { ARTIFACTS, GATES, ROWS, STEPS, gateCue, stepIndex } from "./replayScript";
 import { watchPlayable } from "./visibility";
 
 const cx = classNames(s);
@@ -316,8 +316,7 @@ export function GateReplay() {
       <div className={cx("gh-body")} ref={body}>
         <ol className={cx("rail")} ref={rail}>
           {GATES.map((g, k) => {
-            const past = k < current.gate || (current.id === "seal" && k === GATES.length - 1);
-            const active = k === current.gate && current.id !== "seal";
+            const { past, active } = gateCue(step, k);
             return (
               <li key={g.name}>
                 <button

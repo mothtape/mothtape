@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { GateReplay } from "@/components/factory/GateReplay";
-import { ARTIFACTS, GATES, STEPS } from "@/components/factory/replayScript";
+import { ARTIFACTS, GATES, STEPS, gateCue } from "@/components/factory/replayScript";
 import { watchPlayable, type VisibilityEnv } from "@/components/factory/visibility";
 
 function fakeEnv() {
@@ -90,5 +90,21 @@ describe("gate replay", () => {
     // Before the replay reaches a gate, no gate is the current step.
     expect(html).not.toContain("aria-current");
     expect(STEPS[0]!.gate).toBe(-1);
+  });
+
+  it("every step on a gate has exactly one current gate, the final one included", () => {
+    STEPS.forEach((st, step) => {
+      const active = GATES.map((_, k) => gateCue(step, k).active);
+      expect(active.filter(Boolean)).toHaveLength(st.gate < 0 ? 0 : 1);
+      if (st.gate >= 0) expect(active.indexOf(true)).toBe(st.gate);
+    });
+  });
+
+  it("once sealed, the final gate reads as done and as the current step; every earlier gate is done", () => {
+    const last = STEPS.length - 1;
+    const final = GATES.length - 1;
+    expect(STEPS[last]!.id).toBe("seal");
+    expect(gateCue(last, final)).toEqual({ past: true, active: true });
+    for (let k = 0; k < final; k++) expect(gateCue(last, k)).toEqual({ past: true, active: false });
   });
 });
