@@ -1,0 +1,8 @@
+{
+  "file": "src/bill/split.ts",
+  "line": 18,
+  "type": "rule",
+  "ruleId": "R1",
+  "explanation": "R1 bans floating-point math on amounts, yet the tip is taken by multiplying the subtotal by 1.15-style floats instead of using percentOf(), which sits one line above. It rounds the same for most bills, so happy-path tests pass, but 15% on $13.50 comes out as 1552.4999… and loses a cent.",
+  "fix": "const withTip = subtotal + percentOf(subtotal, tipPercent);"
+}

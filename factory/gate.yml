@@ -1,0 +1,46 @@
+# The factory's definition of done. Read by the runner (local review loop),
+# by the readiness check on pull requests, and quoted in agent prompts.
+version: 1
+
+local_review:
+  # Valid findings at these severities must be fixed before a PR is opened.
+  must_fix: [high, medium]
+  # Findings at these severities never block; they are listed for the maintainer.
+  flag: [low]
+  # A finding whose severity cannot be read counts as high.
+  unknown_severity_as: high
+  # Review -> fix -> re-review rounds before the run stops and asks for help.
+  max_rounds: 3
+  # Stop early when the same blocking findings survive two rounds in a row.
+  stall_rounds: 2
+
+pull_request:
+  # CI jobs that must pass on the head commit.
+  required_checks:
+    - "typecheck, lint, unit, puzzles"
+    - "build and e2e"
+  # Qodo's latest completed review must cover the head commit.
+  require_review_of_head: true
+  # Open findings at these severities send the PR back to the agent.
+  block_on: [high, medium]
+
+# Changes here always go to a person, however clean the review is.
+protected_paths:
+  - "puzzles/*/answer.json"
+  - "factory/**"
+  - ".github/workflows/**"
+  - ".pr_agent.toml"
+  - "REVIEW.md"
+  - "AGENTS.md"
+  # What the required checks run. The workflows call `npm run check`, `npm run build` and
+  # `npm run test:e2e`; a PR that rewrites those scripts, the configs they read or the
+  # dependencies they install could turn every required check green without checking anything.
+  - "package.json"
+  - "package-lock.json"
+  - ".npmrc"
+  - "tsconfig*.json"
+  - "eslint.config.*"
+  - "vitest.config.*"
+  - "vite.config.*"
+  - "playwright.config.*"
+  - "scripts/**"
