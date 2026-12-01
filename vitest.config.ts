@@ -9,5 +9,7 @@ export default defineConfig({
     include: ["tests/**/*.test.ts", "puzzles/**/check.test.ts"],
     environment: "node",
     passWithNoTests: true,
+    // Some factory tests start real child processes; give them room on a busy machine.
+    testTimeout: 20_000,
   },
 });

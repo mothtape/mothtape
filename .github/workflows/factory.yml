@@ -1,0 +1,105 @@
+name: factory
+
+# Starts the factory without anyone opening a session:
+#   - a maintainer labels a ticket `ready-for-agent`
+#   - every night at 02:10 UTC the factory takes the oldest ready ticket
+#   - or by hand from the Actions tab
+on:
+  issues:
+    types: [labeled]
+  schedule:
+    - cron: "10 2 * * *"
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Ticket number (empty = oldest ready ticket)
+        required: false
+
+# One factory run at a time; a second trigger waits instead of racing.
+# (GitHub keeps only the newest waiting run; the last step makes sure none is lost.)
+concurrency:
+  group: factory-run
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  # Let the last step see the ready tickets and queue the next run with the workflow token.
+  issues: read
+  actions: write
+
+jobs:
+  run:
+    if: github.event_name != 'issues' || github.event.label.name == 'ready-for-agent'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # The runner pushes and opens the PR with this token so CI and Qodo run on the PR.
+      # It exists only in the runner's environment: the checkout keeps no credentials on disk,
+      # each fetch/push passes it for that one command (factory/lib/credentials.ts), and the
+      # agent and npm scripts are started without it.
+      GH_TOKEN: ${{ secrets.FACTORY_GH_TOKEN }}
+      QODO_API_KEY: ${{ secrets.QODO_API_KEY }}
+      QODO_BASE_URL: ${{ vars.QODO_BASE_URL }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.FACTORY_GH_TOKEN }}
+          # Do not write the token into .git/config, where the agent could read it.
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install Claude Code and the Qodo CLI
+        run: |
+          npm install -g @anthropic-ai/claude-code@2.1.333
+          sh factory/install-qodo.sh
+          echo "$HOME/.qodo/bin" >> "$GITHUB_PATH"
+      - name: Identify the factory
+        run: |
+          git config user.name "mothtape-factory"
+          git config user.email "factory@users.noreply.github.com"
+          qodo read whoami --json
+      - name: Run one ticket
+        id: run
+        env:
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          set +e
+          if [ -n "$ISSUE" ]; then
+            npx tsx factory/cli.ts run --in-place --issue "$ISSUE"
+          else
+            npx tsx factory/cli.ts run --in-place
+          fi
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit $code
+      # GitHub keeps one waiting run per concurrency group and cancels the one it replaces, so a
+      # ticket labeled while another run waits can lose its run. After a run that dealt with its
+      # ticket (exit 0, or 2 = stopped for a person), queue one more while any ticket is still
+      # ready (same filter as `pick`). Each such run takes a ticket off `ready-for-agent`, so the
+      # chain ends. A crash before that (exit 1) queues nothing; the nightly run tries again.
+      # This step runs no code from the checkout (the agent may have edited it) and only gets
+      # the workflow token.
+      - name: Queue the next ready ticket
+        if: always() && (steps.run.outputs.code == '0' || steps.run.outputs.code == '2')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref_name }}
+        run: |
+          next=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label ready-for-agent \
+            --json number,labels --limit 1000 \
+            -q '[.[] | select(all(.labels[].name; . != "agent-working" and . != "agent-needs-help"))] | .[0].number // empty')
+          if [ -n "$next" ]; then
+            echo "ticket #$next is still ready; queueing another factory run"
+            gh workflow run factory.yml --repo "$GITHUB_REPOSITORY" --ref "$REF"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: factory-run-record
+          path: .factory/runs/
+          if-no-files-found: ignore

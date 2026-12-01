@@ -1,0 +1,75 @@
+name: readiness
+
+# Re-evaluates a pull request whenever its evidence changes: CI finished,
+# Qodo commented, or new commits arrived. Posts one sticky comment and the
+# `factory/readiness` commit status: wait / fix / human / eligible.
+#
+# pull_request_target, not pull_request: a fork's pull_request run gets a read-only
+# token, so it could not post anything. pull_request_target runs this file and the
+# code from the default branch, and no step below checks out or runs the pull
+# request's code (it is only read as data through the API), so the job's secrets
+# never meet code from the PR. Fork PRs are routed to a person without a Qodo call.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled]
+  issue_comment:
+    types: [created, edited]
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  statuses: write
+  checks: read
+
+concurrency:
+  group: readiness-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_branch || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  assess:
+    # Comments only matter on pull requests.
+    if: github.event_name != 'issue_comment' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # A fork PR's own events never get the Qodo key; readiness does not need it for a fork.
+      QODO_API_KEY: ${{ !github.event.pull_request.head.repo.fork && secrets.QODO_API_KEY || '' }}
+      QODO_BASE_URL: ${{ vars.QODO_BASE_URL }}
+    steps:
+      # Run the gate from the default branch, never from the pull request being judged:
+      # a PR must not be able to rewrite the rules it is checked against.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install the Qodo CLI
+        run: |
+          sh factory/install-qodo.sh
+          echo "$HOME/.qodo/bin" >> "$GITHUB_PATH"
+      - name: Resolve the pull request
+        id: pr
+        run: |
+          n="${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}"
+          if [ -z "$n" ] && [ -n "${{ github.event.workflow_run.head_sha }}" ]; then
+            n=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,headRefOid \
+              -q '.[] | select(.headRefOid=="${{ github.event.workflow_run.head_sha }}") | .number' | head -1)
+          fi
+          echo "number=$n" >> "$GITHUB_OUTPUT"
+      - name: Assess readiness
+        if: steps.pr.outputs.number != ''
+        run: npx tsx factory/cli.ts readiness --pr ${{ steps.pr.outputs.number }} --post
