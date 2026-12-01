@@ -468,7 +468,22 @@ describe("no spoilers and no future puzzles over MCP", () => {
     expect(solved).toContain('"explanation"');
   });
 
+  type Hit = { id: string; title: string; date: string | null };
+
+  function hits(result: ToolResult): Hit[] {
+    expect(result.isError).toBe(false);
+    return result.structuredContent.results as Hit[];
+  }
+
+  /** Before the first puzzle day the archive may hold practice puzzles (date null), never a dated one. */
+  function expectOnlyPracticePuzzles(result: ToolResult) {
+    const found = hits(result);
+    for (const hit of found) expect(hit.date, `${hit.id} is dated`).toBeNull();
+    expect(found.map((h) => h.id)).not.toContain("001");
+  }
+
   it("treats a future puzzle exactly like an unknown id in every tool", async () => {
+    // 2026-11-30 is the day before the first dated puzzle (001, "Rate-limit CSV exports").
     process.env.MOTHTAPE_TODAY = "2026-11-30";
 
     const future = await call("submit_guess", HIT);
@@ -477,16 +492,53 @@ describe("no spoilers and no future puzzles over MCP", () => {
     expect(future.result.structuredContent).toEqual({ error: "not_found" });
     expect(future.res.headers.get("set-cookie")).toBeNull();
 
+    // Practice puzzles are public on any day (next test), so the archive need not be empty;
+    // what it must never list is a dated puzzle whose day has not come.
     const search = await call("search_archive", { query: "rate limit" });
-    expect(search.result.structuredContent).toEqual({ results: [] });
-    expect((await call("search_archive", {})).result.structuredContent).toEqual({ results: [] });
+    const archive = await call("search_archive", {});
+    for (const { result } of [search, archive]) expectOnlyPracticePuzzles(result);
 
     const today = await call("get_today_puzzle", {});
     expect(today.result.isError).toBe(true);
     expect(today.result.structuredContent).toEqual({ error: "no_puzzle_today" });
 
-    for (const json of [future.json, search.json, today.json]) {
+    for (const json of [future.json, search.json, archive.json, today.json]) {
       expect(JSON.stringify(json)).not.toContain("Rate-limit CSV exports");
     }
+  });
+
+  it("lists practice puzzles (date: null) in search_archive on any day, and only them before the first puzzle day", async () => {
+    async function archiveOn(day: string): Promise<Hit[]> {
+      process.env.MOTHTAPE_TODAY = day;
+      return hits((await call("search_archive", {})).result);
+    }
+
+    // Which puzzles are practice puzzles is data, not this test's business: take them from the response.
+    const practice = await archiveOn("2026-11-30");
+    expect(practice.length).toBeGreaterThan(0);
+    for (const hit of practice) expect(hit.date, hit.id).toBeNull();
+    expect(await (await searchGET(new Request("http://test/api/puzzles"))).json()).toEqual({ results: practice });
+
+    // Later days add dated puzzles and keep the same practice puzzles, in the same order (last).
+    for (const day of ["2026-12-01", "2027-06-01"]) {
+      const later = await archiveOn(day);
+      expect(later.some((h) => h.date !== null), day).toBe(true);
+      expect(later.filter((h) => h.date === null), day).toEqual(practice);
+    }
+  });
+
+  it("before the first puzzle day, a query matching a dated and a practice puzzle returns only the practice one", async () => {
+    // On 001's day "rate" matches 001 ("Rate-limit CSV exports") and a practice puzzle; otherwise this test proves nothing.
+    process.env.MOTHTAPE_TODAY = "2026-12-01";
+    const onTheDay = hits((await call("search_archive", { query: "rate" })).result);
+    expect(onTheDay.map((h) => h.id)).toContain("001");
+    expect(onTheDay.some((h) => h.date === null), "no practice puzzle matches 'rate'").toBe(true);
+
+    // The day before, the dated match is gone and the practice match stays: the filter is the date, not the text.
+    process.env.MOTHTAPE_TODAY = "2026-11-30";
+    const before = await call("search_archive", { query: "rate" });
+    expectOnlyPracticePuzzles(before.result);
+    expect(hits(before.result)).toEqual(onTheDay.filter((h) => h.date === null));
+    expect(JSON.stringify(before.json)).not.toContain("Rate-limit CSV exports");
   });
 });
