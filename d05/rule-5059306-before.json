@@ -1,0 +1,40 @@
+{
+ "createdAt": "2026-12-01T16:49:24.051428Z",
+ "updatedAt": "2026-12-01T16:49:24.051425Z",
+ "scopeElements": [
+  {
+   "kind": "repo",
+   "org": null,
+   "repo": {
+    "repoId": null,
+    "fullName": "mothtape/mothtape"
+   },
+   "path": null
+  }
+ ],
+ "scopes": [
+  "/mothtape/mothtape/"
+ ],
+ "name": "Do not promise future answer reveals in the no-tries-left UI copy",
+ "category": "Quality",
+ "severity": "warning",
+ "suggestionType": null,
+ "content": "- Inspect UI strings shown when the user has exhausted attempts (e.g., when `attempts.length >= MAX_ATTEMPTS`).\n- Verify the message does **not** claim that an unsolved answer will be revealed/unlocked later.\n- Acceptable copy should only state that no tries remain and that a new pull request/puzzle opens tomorrow (or equivalent), without implying disclosure of the answer.\n- Red flag phrases: “the answer unlocks tomorrow”, “we’ll reveal the answer tomorrow”, “answer will be shown”.",
+ "goodExamples": "// src/components/GuessBoard.tsx\nconst MAX_ATTEMPTS = 3;\n\nexport function GuessBoard({ attempts }: { attempts: string[] }) {\n  return (\n    <div>\n      {/* ...guess UI... */}\n      {attempts.length >= MAX_ATTEMPTS && (\n        <p className=\"muted\">\n          No tries left. A new pull request opens tomorrow.\n        </p>\n      )}\n    </div>\n  );\n}",
+ "badExamples": "// src/components/GuessBoard.tsx\nconst MAX_ATTEMPTS = 3;\n\nexport function GuessBoard({ attempts }: { attempts: string[] }) {\n  return (\n    <div>\n      {/* ...guess UI... */}\n      {attempts.length >= MAX_ATTEMPTS && (\n        <p className=\"muted\">\n          No tries left today. The answer unlocks tomorrow.\n        </p>\n      )}\n    </div>\n  );\n}",
+ "source": "Code Patterns",
+ "sourceType": "Code Patterns",
+ "sourceUri": "https://github.com/mothtape/mothtape/pull/1#issuecomment-7316711827",
+ "state": "active",
+ "sourceUris": [
+  "https://github.com/mothtape/mothtape/pull/1#issuecomment-7316711827",
+  "https://github.com/mothtape/mothtape/pull/1#issuecomment-7316812327"
+ ],
+ "ruleId": 5059306,
+ "similaritiesCount": null,
+ "url": null,
+ "insights": null,
+ "historyBandPrediction": null,
+ "enforcementOverride": "auto",
+ "lastMutedAt": null
+}
