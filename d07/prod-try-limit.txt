@@ -1,0 +1,9 @@
+$ # three misses, then a fourth guess straight to the API (production)
+$ curl -X POST https://mothtape.vercel.app/api/guess -d '{"puzzleId":"001","line":16,...}'
+{"verdict":{"lineHit":false,"typeHit":false,"solved":false},"triesLeft":2}   [HTTP 200]
+$ curl -X POST https://mothtape.vercel.app/api/guess -d '{"puzzleId":"001","line":15,...}'
+{"verdict":{"lineHit":false,"typeHit":false,"solved":false},"triesLeft":1}   [HTTP 200]
+$ curl -X POST https://mothtape.vercel.app/api/guess -d '{"puzzleId":"001","line":14,...}'
+{"verdict":{"lineHit":false,"typeHit":false,"solved":false},"triesLeft":0}   [HTTP 200]
+$ curl -X POST https://mothtape.vercel.app/api/guess -d '{"puzzleId":"001","line":13,...}'
+{"error":"no_tries_left","triesLeft":0}   [HTTP 403]
