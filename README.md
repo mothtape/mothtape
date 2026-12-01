@@ -15,6 +15,14 @@ npm run test:e2e   # Playwright, against a production build
 
 Requires Node 22.13 or newer.
 
+## Three tries
+
+A player gets three tries per puzzle, and the server enforces them: `POST /api/guess` keeps the count in a signed, httpOnly cookie per puzzle (`mt_tries_<puzzleId>`) and answers `403 no_tries_left` after the third miss, without judging. `GET /api/attempts?puzzleId=NNN` returns `{ triesLeft, solved }`, so the board shows the real budget after a reload.
+
+The cookie is signed with HMAC-SHA256 using `MOTHTAPE_SECRET`. Set it in production; without it the guess and attempts routes answer 500. Outside production a development-only secret is used.
+
+Accepted limitation: clearing cookies starts a new budget. Mothtape has no accounts and no leaderboard by design, so this only affects the person doing it. There is no per-IP limiting, because the deployment is stateless.
+
 ## How a puzzle is built
 
 Each puzzle lives in `puzzles/NNN-slug/`:

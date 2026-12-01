@@ -17,6 +17,7 @@ export default defineConfig({
         command: `npx next start -p ${PORT}`,
         port: PORT,
         reuseExistingServer: !process.env.CI,
-        env: { MOTHTAPE_TODAY: "2026-12-01" },
+        // `next start` runs in production mode, which refuses to guess without a signing secret.
+        env: { MOTHTAPE_TODAY: "2026-12-01", MOTHTAPE_SECRET: "e2e-only-secret-not-used-anywhere-else" },
       },
 });

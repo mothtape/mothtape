@@ -1,0 +1,24 @@
+{
+  "id": "001",
+  "slug": "export-rate-limit",
+  "date": "2026-12-01",
+  "title": "Rate-limit CSV exports",
+  "language": "typescript",
+  "difficulty": "easy",
+  "tags": ["rate-limit", "api", "exports"],
+  "ticket": {
+    "number": 412,
+    "title": "Rate-limit CSV exports",
+    "body": "Big exports are hammering the worker pool. Cap how often a single person can start one, and tell clients when they can retry.",
+    "acceptance": [
+      "A user can start at most 5 exports in any rolling 60-minute window.",
+      "The 6th export inside the window gets 429 with a Retry-After header in seconds.",
+      "The limit is per user: colleagues behind the same office IP do not share a budget."
+    ]
+  },
+  "rules": [
+    { "id": "R1", "text": "Handlers return errors through httpError(status, code), never hand-built error objects." },
+    { "id": "R2", "text": "Handlers read time from the injected clock, never Date.now()." },
+    { "id": "R3", "text": "Limits and windows are named SCREAMING_CASE constants at module top." }
+  ]
+}
