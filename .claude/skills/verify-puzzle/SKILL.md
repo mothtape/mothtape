@@ -30,8 +30,10 @@ Run every command from the repository root (the directory with `package.json`).
    - `rule` — quote the rule id and text it violates;
    - `requirement` — quote the acceptance criterion it misses.
 4. **Hunt for a second problem.** Read the rest of `after/`'s changed lines against every acceptance criterion and every house rule in `puzzle.json`. List any other line a careful reviewer could defend as wrong. A puzzle with a second defensible answer is not fair, even if the proof passes.
+   - **Read ranges literally.** For every criterion that names a range, a count or a set ("5xx", "up to 4 times", "0 to 30", "429 and 5xx"), find the condition that implements it and check both ends. For example, `status >= 500` also accepts 600 and above, so it does not implement "5xx". Ranges with an open end are the most common second answer.
 5. **Check for spoilers.** Everything in `puzzle.json` is public: the title, the ticket, the rules and the `tags`. None of it may mention the answer line, the fix, or words from `answer.explanation`.
    - **Tags describe the feature's domain, never the kind of mistake.** Use `pagination`, `money` or `invitations`. Never use `off-by-one`, `rounding`, `units`, `leak` or `missing-check`. A tag that names the defect class gives the answer away in the archive search.
+   - The `slug` is public too. It is in the directory name and the public index, so it must not name the fix (`audit-log-redaction` gives away `redact()`).
    - Quoting a house rule's own wording is fine; the rule has to be shown.
    - `check.test.ts` may say anything. It is not shipped to players.
 
