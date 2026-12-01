@@ -8,6 +8,8 @@
  *                                               route a PR: wait / fix / human / eligible
  *   tsx factory/cli.ts resolve --pr N [--in-place] [--decisions file.md]
  *                                               Review Resolver loop on the PR's open Qodo findings
+ *   tsx factory/cli.ts ci --pr N [--in-place] [--decisions file.md]
+ *                                               triage a failed required check from its job log
  *
  * The coding agent edits files and runs checks. Everything that leaves the machine
  * (commits, pushes, PRs, labels, comments) is done here, after the gates.
@@ -15,6 +17,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CODING_TOOLS, READ_ONLY_TOOLS, runAgent } from "./lib/agent";
+import { failedRequiredJobs, jobLog, logExcerpt, rerunFailed } from "./lib/ci";
 import { withoutGitHubTokens } from "./lib/credentials";
 import { criteriaProblems, evaluateLocalGate, findingKey, loadPolicy, planResolution, type LocalGateResult } from "./lib/gate";
 import { assertClean, commitAll, dirtyPaths, discardChanges, fetchBranch, localGit, objectStore, pushCommit, releaseBranch, trackedCommit, tryLocalGit } from "./lib/git";
@@ -572,6 +575,130 @@ function readiness(n: number, post: boolean): Readiness {
 }
 
 
+// ---------------------------------------------------------------- PR checkouts
+
+/**
+ * A checkout of the PR's branch for the agent: a fresh worktree (or the root with --in-place),
+ * plus where to push and the object store, resolved before the agent can touch the checkout.
+ */
+function checkoutPull(pr: gh.PullRequest, inPlace: boolean): { url: string; cwd: string; objects: string } {
+  const url = remoteUrl(gh.repo());
+  fetchBranch(ROOT, url, pr.headRefName, pushToken());
+  let cwd = ROOT;
+  if (inPlace) {
+    localGit(ROOT, ["checkout", "-B", pr.headRefName, `origin/${pr.headRefName}`]);
+  } else {
+    cwd = join(ROOT, ".factory", "work", `pr-${pr.number}`);
+    tryLocalGit(ROOT, ["worktree", "remove", "--force", cwd]);
+    const released = releaseBranch(ROOT, pr.headRefName);
+    if (released.length) log(`released ${pr.headRefName} from ${released.join(", ")}`);
+    localGit(ROOT, ["worktree", "add", "-B", pr.headRefName, cwd, `origin/${pr.headRefName}`]);
+    must("npm", ["ci", "--no-audit", "--no-fund"], { cwd, env: npmEnv() });
+  }
+  return { url, cwd, objects: objectStore(cwd) };
+}
+
+// ---------------------------------------------------------------- ci (failed required checks)
+
+const CI_SCHEMA = {
+  type: "object",
+  properties: {
+    failed: { type: "string", description: "What failed, quoted from the log: job, step, test, assertion and actual value." },
+    cause: { enum: ["code", "test", "environment", "needs-human"] },
+    evidence: { type: "string", description: "Why this cause: file:line, ticket text, docs, commands run and their output." },
+    changes: { type: "string", description: "What you changed, or \"nothing\"." },
+  },
+  required: ["failed", "cause", "evidence", "changes"],
+  additionalProperties: false,
+} as const;
+type CiTriage = { failed: string; cause: "code" | "test" | "environment" | "needs-human"; evidence: string; changes: string };
+
+/**
+ * Turns a red required check into evidence the agent can act on. The runner fetches the
+ * failed job's log (the agent has no GitHub access), keeps the lines around the failure,
+ * and asks the agent to investigate one cause. A code or test fix is committed only after
+ * `npm run check` passes; an environment cause gets a rerun of the failed jobs instead of a
+ * change; anything else goes to a person. Qodo's old `/checks` CI feedback was retired on
+ * 1 Oct 2026, so the log excerpt is the runner's own.
+ */
+async function ciFix(n: number, inPlace: boolean, decisionsFile?: string): Promise<number> {
+  const policy = loadPolicy();
+  if (decisionsFile && !existsSync(decisionsFile)) throw new Error(`decisions file not found: ${decisionsFile}`);
+  const decisions = decisionsFile ? readFileSync(decisionsFile, "utf8").trim() : "none yet";
+  const pr = gh.getPull(n);
+  if (pr.isCrossRepository) {
+    log(`PR #${n} comes from a fork: ${FORK_REASON}.`);
+    return 2;
+  }
+  if (inPlace) assertClean(ROOT);
+  const repoSlug = gh.repo();
+  const failed = failedRequiredJobs(gh.checkRuns(pr.headRefOid), policy.pull_request.required_checks, pr.headRefOid);
+  if (!failed.length) {
+    log(`PR #${n}: no failed required check on ${pr.headRefOid.slice(0, 7)}`);
+    return 0;
+  }
+  const jobs = failed.map((j) => {
+    const text = jobLog(repoSlug, j.jobId);
+    return { ...j, excerpt: text === null ? "(the job log could not be fetched)" : logExcerpt(text) };
+  });
+  log(`PR #${n}: ${jobs.length} failed required check(s): ${jobs.map((j) => j.name).join(", ")}`);
+
+  const { url, cwd, objects } = checkoutPull(pr, inPlace);
+  const agent = runAgent<CiTriage>(
+    prompt("ci", {
+      number: n,
+      title: pr.title,
+      sha: pr.headRefOid,
+      jobs: jobs.map((j) => `### ${j.name} (${j.conclusion})\n${j.url}\n\`\`\`\n${j.excerpt}\n\`\`\``).join("\n\n"),
+      decisions,
+    }),
+    { cwd, allowedTools: CODING_TOOLS, jsonSchema: CI_SCHEMA, env: qodoEnv() },
+  );
+  if (!agent.ok || !agent.structured) {
+    gh.comment(n, `**CI triage stopped:** the agent could not finish (${agent.error ?? "no result"}). A person needs to look at the failed job.`);
+    return 2;
+  }
+  const t = agent.structured;
+  let outcome: string;
+  let needsPerson = false;
+  if ((t.cause === "code" || t.cause === "test") && dirtyPaths(cwd).length) {
+    const checks = runChecks(cwd);
+    if (!checks.ok) {
+      discardChanges(cwd);
+      outcome = "`npm run check` failed after the change, so nothing was pushed.\n```\n" + checks.tail.slice(-1200) + "\n```";
+      needsPerson = true;
+    } else {
+      const sha = commitAll(cwd, [`fix: failed CI check on #${n}`, t.changes]);
+      pushCommit({ objects, sha, url, branch: pr.headRefName, token: pushToken() });
+      outcome = `pushed \`${sha.slice(0, 7)}\` after \`npm run check\` passed. CI and Qodo review run on the new head; readiness updates when they land.`;
+    }
+  } else if (t.cause === "environment") {
+    discardChanges(cwd);
+    const rerun = [...new Set(jobs.map((j) => j.runId))].map((id) => `${id}: ${rerunFailed(repoSlug, id) ? "rerun started" : "rerun FAILED to start"}`);
+    outcome = `no code change; failed jobs rerun (${rerun.join(", ")}).`;
+    needsPerson = rerun.some((r) => r.includes("FAILED"));
+  } else {
+    discardChanges(cwd);
+    outcome = t.cause === "needs-human" ? "nothing changed: a person has to decide (see evidence)." : "the agent called it a code or test problem but changed nothing.";
+    needsPerson = true;
+  }
+  gh.comment(
+    n,
+    [
+      `### CI triage for \`${pr.headRefOid.slice(0, 7)}\``,
+      ...jobs.map((j) => `- **${j.name}** ${j.conclusion}: ${j.url}`),
+      `\n**What failed (from the log):** ${t.failed}`,
+      `\n**Cause:** \`${t.cause}\``,
+      `\n**Evidence:** ${t.evidence}`,
+      `\n**Changed:** ${t.changes}`,
+      `\n**Outcome:** ${outcome}`,
+      ...jobs.map((j) => `\n<details><summary>Log excerpt: ${j.name}</summary>\n\n\`\`\`\n${j.excerpt.slice(0, 6000)}\n\`\`\`\n</details>`),
+    ].join("\n"),
+  );
+  if (needsPerson) gh.editLabels(n, [gh.LABELS.needsHelp]);
+  return needsPerson ? 2 : 0;
+}
+
 // ---------------------------------------------------------------- resolve (Review Resolver loop)
 
 /**
@@ -604,21 +731,7 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
   }
   log(`PR #${n}: ${open.length} open finding(s)`);
 
-  const url = remoteUrl(gh.repo());
-  fetchBranch(ROOT, url, pr.headRefName, pushToken());
-  let cwd = ROOT;
-  if (inPlace) {
-    localGit(ROOT, ["checkout", "-B", pr.headRefName, `origin/${pr.headRefName}`]);
-  } else {
-    cwd = join(ROOT, ".factory", "work", `pr-${n}`);
-    tryLocalGit(ROOT, ["worktree", "remove", "--force", cwd]);
-    const released = releaseBranch(ROOT, pr.headRefName);
-    if (released.length) log(`released ${pr.headRefName} from ${released.join(", ")}`);
-    localGit(ROOT, ["worktree", "add", "-B", pr.headRefName, cwd, `origin/${pr.headRefName}`]);
-    must("npm", ["ci", "--no-audit", "--no-fund"], { cwd, env: npmEnv() });
-  }
-  // Resolved now, before the agent can touch the checkout.
-  const objects = objectStore(cwd);
+  const { url, cwd, objects } = checkoutPull(pr, inPlace);
 
   const fix = runAgent<Fix>(
     prompt("fix", {
@@ -731,7 +844,14 @@ async function main(): Promise<number> {
     if (!n) throw new Error("--pr N is required");
     return resolvePull(n, flag("in-place"), arg("decisions"));
   }
-  console.error("usage: tsx factory/cli.ts pick | run [--issue N] [--in-place] | readiness --pr N [--post] | resolve --pr N [--in-place] [--decisions file.md]");
+  if (cmd === "ci") {
+    const n = Number(arg("pr"));
+    if (!n) throw new Error("--pr N is required");
+    return ciFix(n, flag("in-place"), arg("decisions"));
+  }
+  console.error(
+    "usage: tsx factory/cli.ts pick | run [--issue N] [--in-place] | readiness --pr N [--post] | resolve --pr N [--in-place] [--decisions file.md] | ci --pr N [--in-place] [--decisions file.md]",
+  );
   return 64;
 }
 

@@ -47,6 +47,8 @@ export type CheckRun = {
   app: { slug: string } | null;
   status: "queued" | "in_progress" | "completed";
   conclusion: "success" | "failure" | "cancelled" | "skipped" | "neutral" | "timed_out" | "action_required" | null;
+  /** For GitHub Actions: https://github.com/<owner>/<repo>/actions/runs/<run>/job/<job>. */
+  details_url?: string | null;
 };
 
 export type ReviewState = {

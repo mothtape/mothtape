@@ -21,7 +21,7 @@ export const FORK_REASON = "fork pull requests are reviewed by a person";
 const TRUSTED_CHECK_APP = "github-actions";
 
 /** The latest run of `name` that GitHub Actions produced on exactly `headSha`. */
-function requiredRun(checks: CheckRun[], name: string, headSha: string): CheckRun | undefined {
+export function requiredRun(checks: CheckRun[], name: string, headSha: string): CheckRun | undefined {
   return checks
     .filter((c) => c.name === name && c.head_sha === headSha && c.app?.slug === TRUSTED_CHECK_APP)
     .sort((a, b) => b.id - a.id)[0];

@@ -11,7 +11,7 @@ export function fill(template: string, values: Record<string, string | number>):
   });
 }
 
-export function prompt(name: "investigate" | "implement" | "fix", values: Record<string, string | number>): string {
+export function prompt(name: "investigate" | "implement" | "fix" | "ci", values: Record<string, string | number>): string {
   return fill(readFileSync(resolve(PROMPTS, `${name}.md`), "utf8"), values);
 }
 
