@@ -45,3 +45,7 @@ next-env.d.ts
 # playwright
 /test-results/
 /playwright-report/
+
+# factory runtime
+/.factory/
+.factory-review-context.json

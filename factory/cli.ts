@@ -17,7 +17,7 @@ import { join, resolve } from "node:path";
 import { CODING_TOOLS, READ_ONLY_TOOLS, runAgent } from "./lib/agent";
 import { evaluateLocalGate, loadPolicy, type LocalGateResult } from "./lib/gate";
 import * as gh from "./lib/github";
-import { dismiss, localReview, markImplemented, normalizeFindings, prFindings, standardsFor } from "./lib/qodo";
+import { dismiss, localReview, markImplemented, normalizeFindings, prFindings, reviewSessionOf, standardsFor } from "./lib/qodo";
 import { assessReadiness, type Readiness } from "./lib/readiness";
 import { must, run } from "./lib/sh";
 import { acceptanceCriteria, prompt, slugify } from "./lib/template";
@@ -444,27 +444,31 @@ function normalizeStandards(raw: unknown): string[] {
 
 // ---------------------------------------------------------------- readiness
 
-export function qodoReviewState(pr: gh.PullRequest): { reviewedSha: string | null; skipped: boolean; inProgress: boolean } {
-  const comments = gh.issueComments(pr.number).filter((c) => /qodo/i.test(c.user.login));
-  const text = comments.map((c) => c.body).join("\n");
-  const inProgress = comments.some((c) => /review in progress|reviewing/i.test(c.body) && !/completed/i.test(c.body));
-  const skipped = /review (was )?skipped|skipping review/i.test(text);
-  const shas = [...text.matchAll(/\b([0-9a-f]{7,40})\b/g)].map((m) => m[1]!).filter((s) => pr.headRefOid.startsWith(s) || s.length === 40);
-  const reviewedSha = shas.some((s) => pr.headRefOid.startsWith(s)) ? pr.headRefOid : (shas.at(-1) ?? null);
-  return { reviewedSha, skipped, inProgress };
+/** Qodo posts a "review in progress" comment while it works; the stored session says what it last finished. */
+function reviewInProgress(n: number): boolean {
+  const qodo = gh.issueComments(n).filter((c) => /qodo/i.test(c.user.login));
+  return qodo.some((c) => /review (is )?in progress|reviewing this (pr|pull request)/i.test(c.body));
 }
 
 function readiness(n: number, post: boolean): Readiness {
   const policy = loadPolicy();
   const pr = gh.getPull(n);
-  const review = qodoReviewState(pr);
   const found = prFindings(ROOT, pr.url);
+  const session = found.ok ? reviewSessionOf(found.raw) : { reviewedSha: null, complete: false, status: null };
+  const review = {
+    reviewedSha: session.complete ? session.reviewedSha : null,
+    skipped: session.status === "skipped",
+    inProgress: !session.complete && session.status !== null ? true : reviewInProgress(n),
+  };
   const findings = found.ok ? normalizeFindings(found.raw, policy.local_review.unknown_severity_as) : [];
-  const r = assessReadiness(
+  const assessed = assessReadiness(
     { headSha: pr.headRefOid, checks: gh.checkRuns(pr.headRefOid), review, findings, changedFiles: pr.files.map((f) => f.path) },
     policy,
   );
-  if (!found.ok) r.reasons.push("Qodo findings could not be read; treated as none, so this result needs a person to confirm");
+  // Fail closed: without Qodo's data the PR cannot be called ready.
+  const r: Readiness = found.ok
+    ? assessed
+    : { route: "wait", reasons: ["Qodo review data could not be read", ...assessed.reasons], flagged: assessed.flagged };
   if (post) {
     const icon = { wait: "⏳", fix: "🔧", human: "🙋", eligible: "✅" }[r.route];
     gh.upsertComment(
