@@ -1,0 +1,169 @@
+You review one function of a TypeScript CLI against one project rule. Do not invent problems the rule does not cover.
+
+RULE:
+### 6. Every factory step says what happens when it fails
+Every call in the factory runner that can fail (`gh`, `git`, the Qodo CLI, the coding agent, `npm`) ends in one named outcome: it is retried, it stops for a person with the error (a comment and `agent-needs-help`), or it routes fail-closed (`wait` or `human`). A failure never reads as success, never leaves the checkout dirty and never strands a ticket on `agent-working`.
+- **Where:** `factory/**`.
+- **Why:** 34 of the 53 Qodo findings on our first eight pull requests were on the factory runner. The largest single group (8 of its 28 correctness and reliability findings) was this one: a failed Qodo update reported as recorded, a crashed run stranding its ticket, a failed review leaving readiness waiting forever, a failed triage leaving edits in the worktree.
+- **Check:** each new external call has a test in which that call fails, asserting the outcome above.
+
+CODE (factory/lib/ci.ts at 9cc71e3):
+import { requiredRun } from "./readiness";
+import { run } from "./sh";
+import type { CheckRun } from "./types";
+
+/** A failed required check, with what the runner needs to fetch its log and rerun it. */
+export type FailedJob = {
+  name: string;
+  conclusion: string;
+  url: string;
+  runId: number;
+  jobId: number;
+};
+
+const JOB_URL = /\/actions\/runs\/(\d+)\/job\/(\d+)/;
+
+/** The run and job ids in a GitHub Actions job URL, or null for anything else. */
+export function jobOf(url: string | null | undefined): { runId: number; jobId: number } | null {
+  const m = url ? JOB_URL.exec(url) : null;
+  return m ? { runId: Number(m[1]), jobId: Number(m[2]) } : null;
+}
+
+const FAILED = new Set(["failure", "timed_out", "cancelled"]);
+
+/** The required checks that ran on `headSha` (by GitHub Actions) and did not pass. */
+export function failedRequiredJobs(checks: CheckRun[], required: string[], headSha: string): FailedJob[] {
+  const out: FailedJob[] = [];
+  for (const name of required) {
+    const r = requiredRun(checks, name, headSha);
+    if (!r || r.status !== "completed" || !r.conclusion || !FAILED.has(r.conclusion)) continue;
+    const ids = jobOf(r.details_url);
+    if (ids) out.push({ name, conclusion: r.conclusion, url: r.details_url!, ...ids });
+  }
+  return out;
+}
+
+const TIMESTAMP = /^\d{4}-\d\d-\d\dT[\d:.]+Z ?/;
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-9;]*m/g;
+const MARKER = /##\[error\]|\berror\b|\bfail(ed|ure)?\b|✘|×|\bexpected\b|\breceived\b|timed? ?out|exit code [1-9]/i;
+
+/**
+ * The part of a job log that explains the failure: every line near an error marker
+ * (assertion, "Error", "failed", ##[error], non-zero exit), with timestamps and colour codes
+ * stripped, at most `maxLines` lines. Without any marker, the log's last lines.
+ * The excerpt is evidence for the agent, so lines are copied, never summarised.
+ */
+export function logExcerpt(log: string, maxLines = 120, context = 6): string {
+  const lines = log.split(/\r?\n/).map((l) => l.replace(ANSI, "").replace(TIMESTAMP, "").trimEnd());
+  const keep = new Set<number>();
+  lines.forEach((l, i) => {
+    if (!MARKER.test(l)) return;
+    for (let j = Math.max(0, i - context); j <= Math.min(lines.length - 1, i + context); j++) keep.add(j);
+  });
+  const picked = keep.size ? [...keep].sort((a, b) => a - b) : lines.map((_, i) => i).slice(-maxLines);
+  const out: string[] = [];
+  let prev = -2;
+  for (const i of picked) {
+    if (out.length >= maxLines) {
+      out.push("…");
+      break;
+    }
+    if (i !== prev + 1 && out.length) out.push("…");
+    out.push(lines[i]!);
+    prev = i;
+  }
+  return out.join("\n");
+}
+
+/** The job's full log text (the runner holds the token; the agent never calls GitHub). */
+export function jobLog(repo: string, jobId: number): string | null {
+  const r = run("gh", ["api", `repos/${repo}/actions/jobs/${jobId}/logs`]);
+  return r.code === 0 ? r.stdout : null;
+}
+
+/** Reruns only the failed jobs of a workflow run (for a failure the evidence puts on the environment). */
+export function rerunFailed(repo: string, runId: number): boolean {
+  return run("gh", ["run", "rerun", String(runId), "--failed", "--repo", repo]).code === 0;
+}
+
+CODE (ciFix in factory/cli.ts at 9cc71e3):
+async function ciFix(n: number, inPlace: boolean, decisionsFile?: string): Promise<number> {
+  const policy = loadPolicy();
+  if (decisionsFile && !existsSync(decisionsFile)) throw new Error(`decisions file not found: ${decisionsFile}`);
+  const decisions = decisionsFile ? readFileSync(decisionsFile, "utf8").trim() : "none yet";
+  const pr = gh.getPull(n);
+  if (pr.isCrossRepository) {
+    log(`PR #${n} comes from a fork: ${FORK_REASON}.`);
+    return 2;
+  }
+  if (inPlace) assertClean(ROOT);
+  const repoSlug = gh.repo();
+  const failed = failedRequiredJobs(gh.checkRuns(pr.headRefOid), policy.pull_request.required_checks, pr.headRefOid);
+  if (!failed.length) {
+    log(`PR #${n}: no failed required check on ${pr.headRefOid.slice(0, 7)}`);
+    return 0;
+  }
+  const jobs = failed.map((j) => {
+    const text = jobLog(repoSlug, j.jobId);
+    return { ...j, excerpt: text === null ? "(the job log could not be fetched)" : logExcerpt(text) };
+  });
+  log(`PR #${n}: ${jobs.length} failed required check(s): ${jobs.map((j) => j.name).join(", ")}`);
+
+  const { url, cwd, objects } = checkoutPull(pr, inPlace);
+  const agent = runAgent<CiTriage>(
+    prompt("ci", {
+      number: n,
+      title: pr.title,
+      sha: pr.headRefOid,
+      jobs: jobs.map((j) => `### ${j.name} (${j.conclusion})\n${j.url}\n\`\`\`\n${j.excerpt}\n\`\`\``).join("\n\n"),
+      decisions,
+    }),
+    { cwd, allowedTools: CODING_TOOLS, jsonSchema: CI_SCHEMA, env: qodoEnv() },
+  );
+  if (!agent.ok || !agent.structured) {
+    gh.comment(n, `**CI triage stopped:** the agent could not finish (${agent.error ?? "no result"}). A person needs to look at the failed job.`);
+    return 2;
+  }
+  const t = agent.structured;
+  let outcome: string;
+  let needsPerson = false;
+  if ((t.cause === "code" || t.cause === "test") && dirtyPaths(cwd).length) {
+    const checks = runChecks(cwd);
+    if (!checks.ok) {
+      discardChanges(cwd);
+      outcome = "`npm run check` failed after the change, so nothing was pushed.\n```\n" + checks.tail.slice(-1200) + "\n```";
+      needsPerson = true;
+    } else {
+      const sha = commitAll(cwd, [`fix: failed CI check on #${n}`, t.changes]);
+      pushCommit({ objects, sha, url, branch: pr.headRefName, token: pushToken() });
+      outcome = `pushed \`${sha.slice(0, 7)}\` after \`npm run check\` passed. CI and Qodo review run on the new head; readiness updates when they land.`;
+    }
+  } else if (t.cause === "environment") {
+    discardChanges(cwd);
+    const rerun = [...new Set(jobs.map((j) => j.runId))].map((id) => `${id}: ${rerunFailed(repoSlug, id) ? "rerun started" : "rerun FAILED to start"}`);
+    outcome = `no code change; failed jobs rerun (${rerun.join(", ")}).`;
+    needsPerson = rerun.some((r) => r.includes("FAILED"));
+  } else {
+    discardChanges(cwd);
+    outcome = t.cause === "needs-human" ? "nothing changed: a person has to decide (see evidence)." : "the agent called it a code or test problem but changed nothing.";
+    needsPerson = true;
+  }
+  gh.comment(
+    n,
+    [
+      `### CI triage for \`${pr.headRefOid.slice(0, 7)}\``,
+      ...jobs.map((j) => `- **${j.name}** ${j.conclusion}: ${j.url}`),
+      `\n**What failed (from the log):** ${t.failed}`,
+      `\n**Cause:** \`${t.cause}\``,
+      `\n**Evidence:** ${t.evidence}`,
+      `\n**Changed:** ${t.changes}`,
+      `\n**Outcome:** ${outcome}`,
+      ...jobs.map((j) => `\n<details><summary>Log excerpt: ${j.name}</summary>\n\n\`\`\`\n${j.excerpt.slice(0, 6000)}\n\`\`\`\n</details>`),
+    ].join("\n"),
+  );
+  if (needsPerson) gh.editLabels(n, [gh.LABELS.needsHelp]);
+  return needsPerson ? 2 : 0;
+}
+
+TASK: list every external call in ciFix (and the ci.ts helpers it uses) that can fail, and for each one say which outcome the code gives it: retried / stops for a person with the error / fail-closed route / VIOLATION (reads as success, leaves the checkout dirty, or strands work). Quote the line. End with the violations only, most serious first.
