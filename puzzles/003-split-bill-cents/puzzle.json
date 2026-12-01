@@ -5,7 +5,7 @@
   "title": "Add a tip when splitting the bill",
   "language": "typescript",
   "difficulty": "easy",
-  "tags": ["money", "rounding", "validation"],
+  "tags": ["money", "bills", "validation"],
   "ticket": {
     "number": 427,
     "title": "Add a tip when splitting the bill",

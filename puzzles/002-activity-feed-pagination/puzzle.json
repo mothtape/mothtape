@@ -5,7 +5,7 @@
   "title": "Paginate the activity feed",
   "language": "typescript",
   "difficulty": "easy",
-  "tags": ["pagination", "api", "off-by-one"],
+  "tags": ["pagination", "api", "feed"],
   "ticket": {
     "number": 418,
     "title": "Paginate the activity feed",

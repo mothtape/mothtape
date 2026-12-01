@@ -5,7 +5,7 @@
   "title": "Audit-log API token changes",
   "language": "typescript",
   "difficulty": "medium",
-  "tags": ["security", "audit-log", "secrets"],
+  "tags": ["security", "audit-log", "tokens"],
   "ticket": {
     "number": 442,
     "title": "Audit-log API token changes",

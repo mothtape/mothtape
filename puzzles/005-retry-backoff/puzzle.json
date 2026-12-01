@@ -5,7 +5,7 @@
   "title": "Retry flaky FX rate lookups",
   "language": "typescript",
   "difficulty": "medium",
-  "tags": ["retry", "backoff", "http", "units"],
+  "tags": ["retry", "backoff", "http"],
   "ticket": {
     "number": 436,
     "title": "Retry flaky FX rate lookups",
