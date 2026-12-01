@@ -36,8 +36,13 @@ export function triesSecret(): string | null {
   return process.env.NODE_ENV === "production" ? null : DEVELOPMENT_ONLY_SECRET;
 }
 
-export function missingSecretResponse(): Response {
+/** Logs why a route that needs the secret refuses to run. */
+export function reportMissingSecret(): void {
   console.error("MOTHTAPE_SECRET is not set; guesses cannot be limited, so the route refuses to run.");
+}
+
+export function missingSecretResponse(): Response {
+  reportMissingSecret();
   return Response.json({ error: "server_misconfigured" }, { status: 500 });
 }
 

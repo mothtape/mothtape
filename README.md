@@ -23,6 +23,23 @@ The cookie is signed with HMAC-SHA256 using `MOTHTAPE_SECRET`. Set it in product
 
 Accepted limitation: clearing cookies starts a new budget. Mothtape has no accounts and no leaderboard by design, so this only affects the person doing it. There is no per-IP limiting, because the deployment is stateless.
 
+## Play over MCP
+
+Coding agents can play at `/api/mcp`: MCP over Streamable HTTP, protocol `2025-06-18`, stateless (one JSON-RPC message per `POST`, one JSON reply, no sessions, no batches, `GET` answers 405). Three tools:
+
+| Tool | Arguments | Same as |
+|---|---|---|
+| `get_today_puzzle` | none | `GET /api/puzzles/today` |
+| `submit_guess` | `{ puzzleId, file, line, type }` | `POST /api/guess`: same validation, verdicts, tries and reveal |
+| `search_archive` | `{ query?, language? }` | `GET /api/puzzles` |
+
+Each result carries the JSON both as text and as `structuredContent`; a refused call (`invalid_body`, `no_tries_left`, `not_found`, …) has `isError: true`. The tries live in the same `mt_tries_<puzzleId>` cookie as on the web, so a client has to send back the cookie `submit_guess` sets. A client without a cookie jar starts a fresh budget on every call, the same accepted limitation as clearing cookies.
+
+```sh
+curl -s localhost:3000/api/mcp -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_today_puzzle","arguments":{}}}'
+```
+
 ## How a puzzle is built
 
 Each puzzle lives in `puzzles/NNN-slug/`:

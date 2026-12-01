@@ -4,8 +4,12 @@ import publicJson from "@/generated/puzzles.public.json";
 import type { DiffFile } from "@/core/diff";
 import { Answer, type PuzzleMeta } from "@/core/puzzle";
 import { isPublic, todayPuzzle, utcToday } from "@/core/schedule";
+import { searchPuzzles, type SearchQuery } from "@/core/search";
 
 export type PublicPuzzle = PuzzleMeta & { diff: DiffFile[] };
+
+/** One archive search hit: enough to pick a puzzle, without its ticket or diff. */
+export type ArchiveEntry = Pick<PuzzleMeta, "id" | "slug" | "title" | "date" | "language" | "difficulty" | "tags">;
 
 const ALL: PublicPuzzle[] = (publicJson as { puzzles: PublicPuzzle[] }).puzzles;
 const ANSWERS = answersJson as Record<string, unknown>;
@@ -28,6 +32,19 @@ export function publicPuzzle(id: string, day = today()): PublicPuzzle | null {
 export function dailyPuzzle(day = today()): PublicPuzzle | null {
   const meta = todayPuzzle(ALL, day);
   return meta ? (ALL.find((p) => p.id === meta.id) ?? null) : null;
+}
+
+/** The public archive matching `q`, newest first. Future puzzles are never listed. */
+export function searchArchive(q: SearchQuery, day = today()): ArchiveEntry[] {
+  return searchPuzzles(allPublicPuzzles(day), q, day).map((p) => ({
+    id: p.id,
+    slug: p.slug,
+    title: p.title,
+    date: p.date,
+    language: p.language,
+    difficulty: p.difficulty,
+    tags: p.tags,
+  }));
 }
 
 export function answerFor(id: string): Answer {
