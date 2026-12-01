@@ -1,0 +1,8 @@
+{
+  "file": "src/tokens/handlers.ts",
+  "line": 27,
+  "type": "rule",
+  "ruleId": "R1",
+  "explanation": "The rotation entry uses the shorthand token, which writes the brand-new, live secret into the audit log in full; only replaces went through redact(). Anyone who can read the audit trail can now use the key. Tests that check an entry exists with the right action and actor pass, and the shorthand is easy to skim past next to redacted fields.",
+  "fix": "token: redact(token),"
+}

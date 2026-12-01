@@ -1,0 +1,7 @@
+{
+  "file": "src/rates/client.ts",
+  "line": 57,
+  "type": "bug",
+  "explanation": "Retry-After is in seconds, and the variable is even called seconds, but retryAfterMs returns it unconverted, so \"Retry-After: 2\" becomes a 2 ms floor and the jittered backoff always wins. The client hammers a provider that asked it to back off. Tests that only assert a retry happened, or use a fake sleep without checking its argument, pass.",
+  "fix": "return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;"
+}

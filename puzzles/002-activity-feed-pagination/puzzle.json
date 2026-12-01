@@ -1,0 +1,24 @@
+{
+  "id": "002",
+  "slug": "activity-feed-pagination",
+  "date": "2026-12-02",
+  "title": "Paginate the activity feed",
+  "language": "typescript",
+  "difficulty": "easy",
+  "tags": ["pagination", "api", "off-by-one"],
+  "ticket": {
+    "number": 418,
+    "title": "Paginate the activity feed",
+    "body": "Power users have tens of thousands of events and the feed endpoint sends all of them in one response. Page it.",
+    "acceptance": [
+      "Each page holds at most 20 events, newest first.",
+      "Pages are numbered from 1. Without ?page= you get page 1, and anything that isn't a positive integer gets 400 invalid_page.",
+      "The response includes page and totalPages so clients know when to stop."
+    ]
+  },
+  "rules": [
+    { "id": "R1", "text": "Handlers return errors through httpError(status, code), never hand-built error objects." },
+    { "id": "R2", "text": "Page sizes and other limits are named SCREAMING_CASE constants at module top." },
+    { "id": "R3", "text": "Pagination happens in the store with offset/limit. Handlers never load a full result and slice it." }
+  ]
+}

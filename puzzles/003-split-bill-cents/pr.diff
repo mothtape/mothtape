@@ -1,0 +1,46 @@
+diff --git a/src/bill/handler.ts b/src/bill/handler.ts
+--- a/src/bill/handler.ts
++++ b/src/bill/handler.ts
+@@ -1,11 +1,17 @@
+ import { httpError, type HttpResult } from "../lib/http";
+ import { splitBill, type Diner } from "./split";
+ 
+-export type SplitRequest = { subtotal: number; diners: Diner[] };
++export type SplitRequest = { subtotal: number; diners: Diner[]; tipPercent?: number };
+ 
+ export function handleSplit(req: SplitRequest): HttpResult {
+   if (!Number.isInteger(req.subtotal) || req.subtotal <= 0) {
+     return httpError(400, "invalid_subtotal");
+   }
+-  return { status: 200, body: { shares: splitBill(req.subtotal, req.diners) } };
++  try {
++    const shares = splitBill(req.subtotal, req.diners, req.tipPercent);
++    return { status: 200, body: { shares } };
++  } catch (err) {
++    if (err instanceof RangeError) return httpError(400, "invalid_split");
++    throw err;
++  }
+ }
+diff --git a/src/bill/split.ts b/src/bill/split.ts
+--- a/src/bill/split.ts
++++ b/src/bill/split.ts
+@@ -5,9 +5,17 @@ export type Share = { name: string; owes: Cents };
+ 
+ const LARGE_TABLE = 8;
+ const SERVICE_CHARGE_PERCENT = 12;
++const MAX_TIP_PERCENT = 30;
+ 
+-export function splitBill(subtotal: Cents, diners: Diner[]): Share[] {
++export function splitBill(subtotal: Cents, diners: Diner[], tipPercent = 0): Share[] {
++  if (diners.length === 0) {
++    throw new RangeError("diners: a bill needs at least one diner");
++  }
++  if (!Number.isInteger(tipPercent) || tipPercent < 0 || tipPercent > MAX_TIP_PERCENT) {
++    throw new RangeError(`tipPercent: expected a whole number from 0 to ${MAX_TIP_PERCENT}`);
++  }
+   const service = diners.length >= LARGE_TABLE ? percentOf(subtotal, SERVICE_CHARGE_PERCENT) : 0;
+-  const shares = allocate(subtotal + service, diners.length);
++  const withTip = Math.round(subtotal * (1 + tipPercent / 100));
++  const shares = allocate(withTip + service, diners.length);
+   return diners.map((diner, i) => ({ name: diner.name, owes: shares[i]! }));
+ }

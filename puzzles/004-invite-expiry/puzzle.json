@@ -1,0 +1,24 @@
+{
+  "id": "004",
+  "slug": "invite-expiry",
+  "date": null,
+  "title": "Expire team invitations after 7 days",
+  "language": "typescript",
+  "difficulty": "medium",
+  "tags": ["auth", "invitations", "expiry"],
+  "ticket": {
+    "number": 431,
+    "title": "Expire team invitations after 7 days",
+    "body": "Invite links pasted into old chat threads still let people join teams months later. Invitations should stop working a week after they are sent.",
+    "acceptance": [
+      "A new invitation expires 7 days after it is sent, and the invite email says when.",
+      "Resending an invitation gives it a fresh 7-day window.",
+      "Accepting an expired invitation fails with 410 invite_expired, including invitations sent before this release."
+    ]
+  },
+  "rules": [
+    { "id": "R1", "text": "Handlers return errors through httpError(status, code), never hand-built error objects." },
+    { "id": "R2", "text": "Read time from the injected clock, never Date.now()." },
+    { "id": "R3", "text": "Durations are SCREAMING_CASE constants at module top, spelled out as unit arithmetic (7 * 24 * 60 * 60 * 1000), never magic numbers." }
+  ]
+}

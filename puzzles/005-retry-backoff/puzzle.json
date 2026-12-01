@@ -1,0 +1,24 @@
+{
+  "id": "005",
+  "slug": "retry-backoff",
+  "date": null,
+  "title": "Retry flaky FX rate lookups",
+  "language": "typescript",
+  "difficulty": "medium",
+  "tags": ["retry", "backoff", "http", "units"],
+  "ticket": {
+    "number": 436,
+    "title": "Retry flaky FX rate lookups",
+    "body": "The FX provider answers 503 and 429 at peak traffic, and checkout fails on the first one. Retry transient failures instead of giving up.",
+    "acceptance": [
+      "Network errors, 429 and 5xx are retried up to 4 times; any other status fails right away.",
+      "Waits back off exponentially from 200 ms with full jitter, each capped at 1 s.",
+      "When a response carries Retry-After (the provider sends seconds), the next attempt waits at least that long, even past the cap."
+    ]
+  },
+  "rules": [
+    { "id": "R1", "text": "Library code never calls setTimeout or Math.random directly: sleep and random are injected." },
+    { "id": "R2", "text": "Tunables are SCREAMING_CASE constants at module top, with the unit in the name (BASE_DELAY_MS)." },
+    { "id": "R3", "text": "Only idempotent requests (GET, PUT, DELETE) may be retried automatically." }
+  ]
+}

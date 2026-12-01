@@ -1,0 +1,24 @@
+{
+  "id": "003",
+  "slug": "split-bill-cents",
+  "date": "2026-12-03",
+  "title": "Add a tip when splitting the bill",
+  "language": "typescript",
+  "difficulty": "easy",
+  "tags": ["money", "rounding", "validation"],
+  "ticket": {
+    "number": 427,
+    "title": "Add a tip when splitting the bill",
+    "body": "People keep doing tip math on a napkin before they split. Let them pick a tip percentage and fold it into everyone's share.",
+    "acceptance": [
+      "The request takes an optional tipPercent, a whole number from 0 to 30, charged on the subtotal only (not on the service charge).",
+      "Shares add up exactly to subtotal + service charge + tip, with leftover cents going to the first diners.",
+      "Without a tip the bill splits exactly as before. An invalid tip or an empty table gets 400 invalid_split."
+    ]
+  },
+  "rules": [
+    { "id": "R1", "text": "Money is integer cents end to end. Never do floating-point math on an amount: take percentages with percentOf() and split with allocate() from lib/money." },
+    { "id": "R2", "text": "Invalid input throws a RangeError whose message starts with the argument name; handlers turn it into httpError(400, code)." },
+    { "id": "R3", "text": "Limits and rates are named SCREAMING_CASE constants at module top." }
+  ]
+}

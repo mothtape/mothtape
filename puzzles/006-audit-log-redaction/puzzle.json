@@ -1,0 +1,24 @@
+{
+  "id": "006",
+  "slug": "audit-log-redaction",
+  "date": null,
+  "title": "Audit-log API token changes",
+  "language": "typescript",
+  "difficulty": "medium",
+  "tags": ["security", "audit-log", "secrets"],
+  "ticket": {
+    "number": 442,
+    "title": "Audit-log API token changes",
+    "body": "Security wants a trail of who created, rotated or revoked an API token, and when, so a leaked key can be traced.",
+    "acceptance": [
+      "Creating, rotating and revoking a token each write exactly one audit entry with who did it, what they did and when.",
+      "A rotation entry says which token replaced which, so the chain can be followed.",
+      "Attempts on someone else's token or an unknown token return 404 and write no entry."
+    ]
+  },
+  "rules": [
+    { "id": "R1", "text": "Never put a secret or token in a log line or audit entry. Identify a token with redact(token), which keeps only its last 4 characters." },
+    { "id": "R2", "text": "Audit timestamps come from the injected clock, never Date.now()." },
+    { "id": "R3", "text": "Audit actions are named <resource>.<past-tense verb>, e.g. token.created." }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "file": "src/invites/invites.ts",
+  "line": 57,
+  "type": "requirement",
+  "acceptanceIndex": 2,
+  "explanation": "The expiry check deliberately skips invitations with no expiresAt, and those are exactly the old links the ticket is about: anything sent before this release never expires. Every invite created by the new code has expiresAt, so tests built through createInvite pass; criterion 3 needs legacy invites to expire 7 days after createdAt.",
+  "fix": "if (now >= (invite.expiresAt ?? invite.createdAt + INVITE_TTL_MS)) {"
+}

@@ -1,0 +1,7 @@
+{
+  "file": "src/activity/handler.ts",
+  "line": 14,
+  "type": "bug",
+  "explanation": "parsePage treats pages as 1-based (it defaults to 1 and rejects 0), but the offset is computed as if they were 0-based, so page 1 starts at the 21st event and the 20 newest are never shown. Tests that only count items per page or check totalPages still pass; only checking which events come back catches it.",
+  "fix": "offset: (page - 1) * PAGE_SIZE,"
+}
