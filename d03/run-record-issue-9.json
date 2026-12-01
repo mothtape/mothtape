@@ -1,0 +1,52 @@
+{
+  "issue": 9,
+  "branch": "agent/9-open-graph-image-for-today-s-pr",
+  "startedAt": "2026-12-01T18:22:20.844Z",
+  "standards": [
+    "Treat future puzzles as nonexistent",
+    "Use the server today helper for game dates",
+    "Reveal solutions only after a solve or authorized reveal",
+    "Cover changed behavior with tests including an edge or failure case",
+    "Restrict answer JSON imports to server and scripts",
+    "Mark server modules as server-only"
+  ],
+  "criteria": [
+    {
+      "criterion": "`/opengraph-image` renders the puzzle number, the ticket title and the date",
+      "met": true,
+      "evidence": "tests/api/og.test.ts: 'renders the puzzle number, the ticket title and the date' (with MOTHTAPE_TODAY=2026-12-01 the markup contains 'Mothtape #001', 'Rate-limit CSV exports' and '2026-12-01'). 'returns a PNG for today's puzzle' calls the route's default export: status 200, content-type image/png, PNG magic bytes. tests/core/og.test.ts: 'shows the puzzle number, the ticket title and the date of today's puzzle, and nothing else' and 'uses the ticket title, not the puzzle's internal title'. I also opened the rendered PNG and it shows those three fields. `npm run build` lists `ƒ /opengraph-image` (dynamic, so the date is not frozen at build time), and the built `/` HTML has og:image, og:image:type, og:image:width=1200, og:image:height=630 and og:image:alt."
+    },
+    {
+      "criterion": "It never renders code lines, so it cannot leak the answer line",
+      "met": true,
+      "evidence": "The `OgCard` type in src/core/og.ts has only {number, title, date}. `ogCard()` copies those three fields and `OgCardView` only receives an `OgCard`. tests/api/og.test.ts: 'never renders a code line or a file path from the diff' checks every line of the real puzzle 001 diff that is 8 characters or longer, including the `req.ip` line, and every file path; none appear in the markup. tests/core/og.test.ts: 'drops the diff: no code line or file path reaches the card'. The alt text is static and has no puzzle data; a test checks this too."
+    },
+    {
+      "criterion": "Before the first puzzle day it renders a generic card",
+      "met": true,
+      "evidence": "tests/api/og.test.ts: 'renders a generic card, not a 404, before the first puzzle day' (MOTHTAPE_TODAY=2026-11-01): status 200, image/png, PNG magic bytes; the markup has 'Mothtape' but no '#001', no ticket title and no date. tests/core/og.test.ts: 'is null (generic card) before the first puzzle day', 'never makes a card for a practice puzzle', and 'never makes a card for a future puzzle, even when handed one' (house rule 3). I also opened the generic PNG ('Mothtape' / 'One PR. One problem. Every day.' / 'A daily code-review game')."
+    },
+    {
+      "criterion": "`npm run check` passes",
+      "met": true,
+      "evidence": "`npm run check`: index, typecheck, lint, vitest 8 files / 53 tests passed, verify:puzzles ✓ 001-export-rate-limit. `npm run build` also succeeds."
+    }
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "checks": "pass",
+      "findings": [],
+      "gate": "pass",
+      "triage": [],
+      "agentCostUsd": 0
+    }
+  ],
+  "costUsd": 3.6794535999999995,
+  "runUrl": "a local run",
+  "qodoSkillsMissing": [],
+  "plan": "- 1. New pure helper `src/core/og.ts`: `ogCard(meta: PuzzleMeta | null): { number: string; title: string; date: string } | null`. Return `{ number: meta.id, title: meta.ticket.title, date: meta.date }` for a dated puzzle and `null` otherwise. Pick only these three fields so the diff and answer never reach the image code. Use `ticket.title`, not `meta.title` (the AC asks for the ticket title; in fixtures the two differ, see `tests/core/schedule.test.ts:15`).\n- 2. New `src/app/opengraph-image.tsx` in the root segment, which serves `/opengraph-image` and adds og:image to every page, including `/play` from PR #15. Export `alt` (static text with no puzzle data), `size = {1200, 630}` and `contentType = 'image/png'`. Export a `OgCardView({ card })` component with flexbox-only styles for Satori. Default `async function Image()`: `await io()` first (the same pattern as `src/app/page.tsx:22`, so the image is not prerendered at build time with a stale date), then `ogCard(dailyPuzzle())`, then `new ImageResponse(<OgCardView card={card} />, size)`. Daily card: `Mothtape #001`, the ticket title, and the puzzle's own `date`, never `new Date()`. Generic card (card === null): the brand line from `src/app/layout.tsx:16-17`, with no date, no countdown and no hint that a puzzle exists (house rule 3). Use the default ImageResponse font; Fontshare fonts from PR #15 are loaded through `<link>` and cannot be used here.\n- 3. Unit tests `tests/core/og.test.ts`, with fixture metas like `tests/core/schedule.test.ts:6-25`: (a) on 2026-12-02, `ogCard(todayPuzzle(METAS, day))` returns exactly the keys `[number, title, date]` = `['002', ticket title, '2026-12-02']`; (b) edge case, before the first day (2026-11-30): returns `null`, and practice puzzles (date null) never produce a card; (c) future: on 2026-12-02 the card never contains the 003 ticket title; (d) no code: give `ogCard` a fixture with a `diff` and assert that `JSON.stringify(card)` contains none of the diff line texts.\n- 4. Route-level tests `tests/api/og.test.ts`, following `tests/api/guess.test.ts`: `vi.mock('server-only')` and `process.env.MOTHTAPE_TODAY`. (a) With 2026-12-01, `await (await import('@/app/opengraph-image')).default()` returns status 200 with `content-type` image/png. (b) Render the view to static markup, without JSX in the .ts test file: `renderToStaticMarkup(createElement(OgCardView, { card: ogCard(dailyPuzzle()) }))`. The markup should contain `001`, 'Rate-limit CSV exports' and '2026-12-01', and contain no text from any line of `dailyPuzzle().diff` (for example the `req.ip` line). (c) Edge case, `MOTHTAPE_TODAY=2026-11-01`: status is still 200 (a generic card, not a 404 like `/api/puzzles/today`), and the markup has no ticket title or date.\n- 5. e2e: add `e2e/og.spec.ts`. `request.get('/opengraph-image')` returns 200 with `image/png`, and `page.goto('/')` has `meta[property=\"og:image\"]` whose content points at `/opengraph-image`. The server already runs with `MOTHTAPE_TODAY=2026-12-01` (`playwright.config.ts:21`). It cannot run in the local factory worktree (port 3100 is busy), so leave it to CI.\n- 6. Check each criterion. AC1: steps 3a and 4b, plus a manual look at the PNG from `npm run build && next start`. AC2: steps 3d and 4b, and the `ogCard` type has no `diff` field. AC3: steps 3b and 4c. Caching: in the `npm run build` route table, `/opengraph-image` must be dynamic (ƒ), not prerendered (○). Finally `npm run check`.\n- 7. Do not touch `src/app/layout.tsx` or `src/server/puzzles.ts`. PR #15 rewrites both, and the file convention does not need them. Adding `metadataBase` (absolute og:image URLs) is a separate decision; see unknowns.\n- 8. In the PR description: link to ticket #9 and its acceptance criteria; state that 'puzzle number' was read as the puzzle id (#001) and not the ticket number (#412); say that the root `opengraph-image` also covers `/play` after PR #15.",
+  "outcome": "pr-opened",
+  "finishedAt": "2026-12-01T18:59:51.792Z",
+  "pr": "https://github.com/mothtape/mothtape/pull/16"
+}

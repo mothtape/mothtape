@@ -1,0 +1,35 @@
+{
+  "number": 8,
+  "title": "Let agents play: MCP endpoint",
+  "intake": {
+    "ok": true,
+    "issue": {
+      "body": "### Goal\r\n\r\nCoding agents can play today's PR through MCP, with the same rules as people.\r\n\r\n### Acceptance criteria\r\n\r\n- [ ] `/api/mcp` serves MCP over Streamable HTTP with tools `get_today_puzzle`, `submit_guess`, `search_archive`\r\n- [ ] `submit_guess` validates input exactly like `POST /api/guess` and returns the same verdicts\r\n- [ ] No tool returns an answer, explanation or Qodo review for an unsolved puzzle\r\n- [ ] A future puzzle id behaves like an unknown id in every tool\r\n- [ ] Tests call each tool once with valid input and once with invalid input\r\n\r\n### Out of scope\r\n\r\n_No response_\r\n\r\n### Notes\r\n\r\n_No response_",
+      "createdAt": "2026-12-01T15:30:35Z",
+      "labels": [
+        {
+          "id": "LA_kwDOWC9r688AAAADGMhd1Q",
+          "name": "ready-for-agent",
+          "description": "A maintainer approved this ticket for the factory",
+          "color": "0e8a16"
+        },
+        {
+          "id": "LA_kwDOWC9r688AAAADGMhtqg",
+          "name": "feature",
+          "description": "New capability",
+          "color": "a2eeef"
+        },
+        {
+          "id": "LA_kwDOWC9r688AAAADGMh27Q",
+          "name": "agents",
+          "description": "Agent-operable surfaces (API, MCP)",
+          "color": "7057ff"
+        }
+      ],
+      "number": 8,
+      "state": "OPEN",
+      "title": "Let agents play: MCP endpoint",
+      "url": "https://github.com/mothtape/mothtape/issues/8"
+    }
+  }
+}
