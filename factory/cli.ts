@@ -6,6 +6,8 @@
  *                                               take a ticket from intake to an open, gated PR
  *   tsx factory/cli.ts readiness --pr N [--post]
  *                                               route a PR: wait / fix / human / eligible
+ *   tsx factory/cli.ts resolve --pr N [--in-place]
+ *                                               Review Resolver loop on the PR's open Qodo findings
  *
  * The coding agent edits files and runs checks. Everything that leaves the machine
  * (commits, pushes, PRs, labels, comments) is done here, after the gates.
@@ -15,7 +17,7 @@ import { join, resolve } from "node:path";
 import { CODING_TOOLS, READ_ONLY_TOOLS, runAgent } from "./lib/agent";
 import { evaluateLocalGate, loadPolicy, type LocalGateResult } from "./lib/gate";
 import * as gh from "./lib/github";
-import { localReview, normalizeFindings, prFindings, standardsFor } from "./lib/qodo";
+import { dismiss, localReview, markImplemented, normalizeFindings, prFindings, standardsFor } from "./lib/qodo";
 import { assessReadiness, type Readiness } from "./lib/readiness";
 import { must, run } from "./lib/sh";
 import { acceptanceCriteria, prompt, slugify } from "./lib/template";
@@ -481,6 +483,95 @@ function readiness(n: number, post: boolean): Readiness {
   return r;
 }
 
+
+// ---------------------------------------------------------------- resolve (Review Resolver loop)
+
+/**
+ * Works through Qodo's open findings on a PR: the agent checks each one against the
+ * code and the ticket, fixes the valid ones, and the runner records the outcome in Qodo
+ * (mark-implemented with what changed, or dismiss with the evidence) and pushes.
+ * Qodo re-reviews the new head; readiness decides what happens next.
+ */
+async function resolvePull(n: number, inPlace: boolean): Promise<number> {
+  const policy = loadPolicy();
+  const pr = gh.getPull(n);
+  const found = prFindings(ROOT, pr.url);
+  if (!found.ok) {
+    log("could not read Qodo findings:", found.stderr.slice(0, 300));
+    return 2;
+  }
+  const open = normalizeFindings(found.raw, policy.local_review.unknown_severity_as).filter((f) => f.status === "open");
+  if (!open.length) {
+    log(`PR #${n}: no open Qodo findings`);
+    return 0;
+  }
+  log(`PR #${n}: ${open.length} open finding(s)`);
+
+  must("git", ["fetch", "origin", pr.headRefName], { cwd: ROOT });
+  let cwd = ROOT;
+  if (inPlace) {
+    must("git", ["checkout", "-B", pr.headRefName, `origin/${pr.headRefName}`], { cwd: ROOT });
+  } else {
+    cwd = join(ROOT, ".factory", "work", `pr-${n}`);
+    run("git", ["worktree", "remove", "--force", cwd], { cwd: ROOT });
+    must("git", ["worktree", "add", "-B", pr.headRefName, cwd, `origin/${pr.headRefName}`], { cwd: ROOT });
+    must("npm", ["ci", "--no-audit", "--no-fund"], { cwd });
+  }
+
+  const fix = runAgent<Fix>(
+    prompt("fix", {
+      number: n,
+      title: pr.title,
+      round: 1,
+      maxRounds: 1,
+      findings: JSON.stringify({ source: "Qodo PR review", pr: pr.url, findings: open }, null, 2),
+    }),
+    { cwd, allowedTools: CODING_TOOLS, jsonSchema: FIX_SCHEMA, env: qodoEnv() },
+  );
+  if (!fix.ok || !fix.structured) {
+    gh.comment(n, `**Review Resolver stopped:** the agent could not finish (${fix.error ?? "no result"}). A person needs to look at the findings.`);
+    return 2;
+  }
+  const checks = runChecks(cwd);
+  if (!checks.ok) {
+    gh.comment(n, "**Review Resolver stopped:** `npm run check` fails after the fixes, so nothing was pushed.\n\n```\n" + checks.tail.slice(-1500) + "\n```");
+    return 2;
+  }
+
+  const triage = fix.structured.triage;
+  const valid = triage.filter((t) => t.verdict === "valid").map((t) => t.id);
+  const invalid = triage.filter((t) => t.verdict === "invalid");
+  const human = triage.filter((t) => t.verdict === "needs-human");
+
+  if (changedFiles(cwd).length) {
+    must("git", ["add", "-A", "--", ".", ":!.factory-review-context.json"], { cwd });
+    must("git", ["commit", "-m", `fix: address Qodo review findings on #${n}`, "-m", fix.structured.changes], { cwd });
+    must("git", ["push", "origin", `HEAD:${pr.headRefName}`], { cwd });
+  }
+  if (valid.length) markImplemented(cwd, pr.url, valid, fix.structured.changes.slice(0, 900));
+  for (const t of invalid) dismiss(cwd, pr.url, [t.id], t.evidence.slice(0, 900));
+
+  const row = (t: Triage) => {
+    const f = open.find((x) => x.id === t.id);
+    return `| ${f?.severity ?? "?"} | ${f?.title.replace(/\|/g, "\|") ?? t.id} | ${t.verdict} | ${t.evidence.replace(/\n/g, " ").replace(/\|/g, "\|").slice(0, 240)} |`;
+  };
+  gh.comment(
+    n,
+    [
+      "### Review Resolver",
+      "| Severity | Finding | Decision | Evidence |",
+      "|---|---|---|---|",
+      ...triage.map(row),
+      "",
+      `**Changed:** ${fix.structured.changes}`,
+      human.length ? `\n**Needs a person:** ${human.length} finding(s) above need a product decision.` : "",
+      "\n`npm run check` passed before the push. Qodo re-reviews the new head; readiness updates when it lands.",
+    ].join("\n"),
+  );
+  if (human.length) gh.editLabels(n, ["agent-needs-help"]);
+  return human.length ? 2 : 0;
+}
+
 // ---------------------------------------------------------------- main
 
 async function main(): Promise<number> {
@@ -501,7 +592,12 @@ async function main(): Promise<number> {
     console.log(JSON.stringify(r, null, 2));
     return 0;
   }
-  console.error("usage: tsx factory/cli.ts pick | run [--issue N] [--in-place] | readiness --pr N [--post]");
+  if (cmd === "resolve") {
+    const n = Number(arg("pr"));
+    if (!n) throw new Error("--pr N is required");
+    return resolvePull(n, flag("in-place"));
+  }
+  console.error("usage: tsx factory/cli.ts pick | run [--issue N] [--in-place] | readiness --pr N [--post] | resolve --pr N [--in-place]");
   return 64;
 }
 
