@@ -45,3 +45,13 @@ next-env.d.ts
 # playwright
 /test-results/
 /playwright-report/
+
+# puzzle proof scratch
+.puzzle-proof.json
+
+# verify-puzzle skill scratch output
+puzzles/*/.proof.json
+
+# factory runtime
+/.factory/
+.factory-review-context.json
