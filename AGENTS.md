@@ -46,6 +46,12 @@ Route handlers parse bodies and query strings with zod and answer `{ "error": "<
 - **Where:** `src/app/api/**`.
 - **Why:** the API is public and agents call it. A crash on garbage input is a bug anyone can trigger.
 
+### 6. Every factory step says what happens when it fails
+Every call in the factory runner that can fail (`gh`, `git`, the Qodo CLI, the coding agent, `npm`) ends in one named outcome: it is retried, it stops for a person with the error (a comment and `agent-needs-help`), or it routes fail-closed (`wait` or `human`). A failure never reads as success, never leaves the checkout dirty and never strands a ticket on `agent-working`.
+- **Where:** `factory/**`.
+- **Why:** 34 of the 53 Qodo findings on our first eight pull requests were on the factory runner. The largest single group (8 of its 28 correctness and reliability findings) was this one: a failed Qodo update reported as recorded, a crashed run stranding its ticket, a failed review leaving readiness waiting forever, a failed triage leaving edits in the worktree.
+- **Check:** each new external call has a test in which that call fails, asserting the outcome above.
+
 ## Working agreements for agents
 
 - One ticket per branch and per pull request. Put the ticket link and its acceptance criteria in the pull request description.
