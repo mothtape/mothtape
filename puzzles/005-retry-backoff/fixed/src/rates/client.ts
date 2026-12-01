@@ -42,7 +42,7 @@ async function fetchRate(pair: CurrencyPair, http: HttpClient): Promise<number> 
 
 function isTransient(err: unknown): boolean {
   if (err instanceof NetworkError) return true;
-  return err instanceof RatesHttpError && (err.status === 429 || err.status >= 500);
+  return err instanceof RatesHttpError && (err.status === 429 || (err.status >= 500 && err.status <= 599));
 }
 
 function retryDelay(retry: number, err: unknown, random: () => number): number {

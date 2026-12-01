@@ -38,4 +38,23 @@ describe("005 retry backoff", () => {
     expect(rate).toBe(1.0842);
     expect(sleeps).toEqual([2000]);
   });
+
+  // Acceptance criterion 1: only network errors, 429 and 5xx are retried. Holds on both
+  // sides, so the Retry-After unit stays the only planted problem.
+  it.each([
+    ["after", after.getRate],
+    ["fixed", fixed.getRate],
+  ])("%s/ retries 5xx and fails right away on statuses outside it", async (_side, getRate) => {
+    const calls = async (status: number) => {
+      const sleeps: number[] = [];
+      const res: HttpResponse = { status, headers: {}, body: {} };
+      const outcome = await getRate(
+        { base: "EUR", quote: "USD" },
+        { http: { get: async () => res }, sleep: async (ms) => void sleeps.push(ms), random: () => 0 },
+      ).catch((err: unknown) => err);
+      return { outcome, sleeps: sleeps.length };
+    };
+    expect(await calls(503)).toMatchObject({ outcome: { status: 503 }, sleeps: 4 });
+    expect(await calls(600)).toMatchObject({ outcome: { status: 600 }, sleeps: 0 });
+  });
 });
