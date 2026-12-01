@@ -1,0 +1,5 @@
+ ✓ tests/api/mcp.test.ts > POST /api/mcp: the JSON-RPC transport > refuses a browser page from another origin with 403 28ms
+ ✓ tests/api/mcp.test.ts > POST /api/mcp: the JSON-RPC transport > refuses a DNS-rebound page, whose Origin matches the host it asked for, and judges nothing 5ms
+ ✓ tests/api/mcp.test.ts > POST /api/mcp: the JSON-RPC transport > serves clients that send no Origin, as agents and CLIs do, on any host 7ms
+ Test Files  1 passed (1)
+      Tests  3 passed | 33 skipped (36)

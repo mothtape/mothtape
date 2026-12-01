@@ -1,0 +1,85 @@
+build and e2e	Run npm run test:e2e	﻿2026-12-01T19:14:58.3291016Z ##[group]Run npm run test:e2e
+build and e2e	Run npm run test:e2e	2026-12-01T19:14:58.3291389Z ^[[36;1mnpm run test:e2e^[[0m
+build and e2e	Run npm run test:e2e	2026-12-01T19:14:58.3310825Z shell: /usr/bin/bash -e {0}
+build and e2e	Run npm run test:e2e	2026-12-01T19:14:58.3311205Z ##[endgroup]
+build and e2e	Run npm run test:e2e	2026-12-01T19:14:58.4090465Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:14:58.4091111Z > mothtape@0.1.0 test:e2e
+build and e2e	Run npm run test:e2e	2026-12-01T19:14:58.4091549Z > playwright test
+build and e2e	Run npm run test:e2e	2026-12-01T19:14:58.4091693Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:14:59.5260773Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:14:59.5294476Z Running 4 tests using 2 workers
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:02.2570410Z [WebServer] ⚠ metadataBase property in metadata export is not set for resolving social open graph or twitter images, using "http://localhost:3100". See https://nextjs.org/docs/app/api-reference/functions/generate-metadata#metadatabase
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0631925Z ×·F··
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0635912Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0646034Z   1) [chromium] › e2e/og.spec.ts:3:1 › /opengraph-image serves a PNG and the home page links to it ─
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0646764Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0647069Z     Error: expect(locator).toHaveAttribute(expected) failed
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0647792Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0648094Z     Locator: locator('meta[property="og:image"]')
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0648698Z     Expected pattern: /\/opengraph-image/
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0649466Z     Error: strict mode violation: locator('meta[property="og:image"]') resolved to 2 elements:
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0650782Z         1) <meta property="og:image" content="http://localhost:3000/opengraph-image?ef25e6dba6c52043"/> aka locator('meta:nth-child(15)')
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0652275Z         2) <meta property="og:image" content="http://localhost:3100/opengraph-image?ef25e6dba6c52043"/> aka locator('meta:nth-child(32)')
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0652928Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0653149Z     Call log:
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0653774Z       - Expect "toHaveAttribute" locator('meta[property="og:image"]') with timeout 5000ms
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0654530Z       - waiting for locator('meta[property="og:image"]')
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0654920Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0654931Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0655094Z        8 |
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0655560Z        9 |   await page.goto("/");
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0656419Z     > 10 |   await expect(page.locator('meta[property="og:image"]')).toHaveAttribute("content", /\/opengraph-image/);
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0657336Z          |                                                           ^
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0658098Z       11 |   await expect(page.locator('meta[property="og:image:width"]')).toHaveAttribute("content", "1200");
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0658875Z       12 | });
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0659407Z       13 |
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0662291Z         at /home/runner/work/mothtape/mothtape/e2e/og.spec.ts:10:59
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0662605Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0663074Z     Error Context: test-results/og--opengraph-image-serves-7a327-d-the-home-page-links-to-it-chromium/error-context.md
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0663498Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0663972Z     attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0664973Z     test-results/og--opengraph-image-serves-7a327-d-the-home-page-links-to-it-chromium/trace.zip
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0665517Z     Usage:
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0665684Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0666069Z         npx playwright show-trace test-results/og--opengraph-image-serves-7a327-d-the-home-page-links-to-it-chromium/trace.zip
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0666555Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0666908Z     ────────────────────────────────────────────────────────────────────────────────────────────────
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0667199Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0667511Z     Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0667804Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0668058Z     Error: expect(locator).toHaveAttribute(expected) failed
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0668286Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0668483Z     Locator: locator('meta[property="og:image"]')
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0668873Z     Expected pattern: /\/opengraph-image/
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0669431Z     Error: strict mode violation: locator('meta[property="og:image"]') resolved to 2 elements:
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0670476Z         1) <meta property="og:image" content="http://localhost:3000/opengraph-image?ef25e6dba6c52043"/> aka locator('meta:nth-child(15)')
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0671392Z         2) <meta property="og:image" content="http://localhost:3100/opengraph-image?ef25e6dba6c52043"/> aka locator('meta:nth-child(32)')
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0671793Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0671934Z     Call log:
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0672378Z       - Expect "toHaveAttribute" locator('meta[property="og:image"]') with timeout 5000ms
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0672915Z       - waiting for locator('meta[property="og:image"]')
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0673128Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0673133Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0673295Z        8 |
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0673597Z        9 |   await page.goto("/");
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0674152Z     > 10 |   await expect(page.locator('meta[property="og:image"]')).toHaveAttribute("content", /\/opengraph-image/);
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0674723Z          |                                                           ^
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0675289Z       11 |   await expect(page.locator('meta[property="og:image:width"]')).toHaveAttribute("content", "1200");
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0675795Z       12 | });
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0676062Z       13 |
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0676447Z         at /home/runner/work/mothtape/mothtape/e2e/og.spec.ts:10:59
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0676693Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0677157Z     Error Context: test-results/og--opengraph-image-serves-7a327-d-the-home-page-links-to-it-chromium-retry1/error-context.md
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0677631Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0678005Z     attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0678718Z     test-results/og--opengraph-image-serves-7a327-d-the-home-page-links-to-it-chromium-retry1/trace.zip
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0679284Z     Usage:
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0679448Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0680210Z         npx playwright show-trace test-results/og--opengraph-image-serves-7a327-d-the-home-page-links-to-it-chromium-retry1/trace.zip
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0680678Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0681035Z     ────────────────────────────────────────────────────────────────────────────────────────────────
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0681344Z 
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0681430Z   1 failed
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0681988Z     [chromium] › e2e/og.spec.ts:3:1 › /opengraph-image serves a PNG and the home page links to it ──
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0682451Z   3 passed (5.2s)
+build and e2e	Run npm run test:e2e	2026-12-01T19:15:04.0803221Z ##[error]Process completed with exit code 1.

@@ -1,0 +1,4 @@
+no Origin -> 200 {"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"get_today_puzzle","title":"T
+Origin: https://mothtape.vercel.app -> 403 {"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Forbidden origin"}}
+Origin: http://attacker.example -> 403 {"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Forbidden origin"}}
+Origin: null -> 403 {"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Forbidden origin"}}

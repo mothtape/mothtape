@@ -1,0 +1,23 @@
+import { ApiCheck, AssertionBuilder, Frequency, RetryStrategyBuilder } from 'checkly/constructs'
+import { maintainerEmail } from './alerts'
+
+// TEMPORARY. A separate monitor with a deliberately unmet assertion, on the same alert route as
+// the real check, so a failed run must produce a notification. The app is not touched.
+// Remove this file and redeploy once the alert has arrived.
+new ApiCheck('controlled-failure-temporary', {
+  name: 'TEMPORARY controlled failure (alert route test)',
+  frequency: Frequency.EVERY_1M,
+  alertChannels: [maintainerEmail],
+  retryStrategy: RetryStrategyBuilder.noRetries(),
+  locations: ['eu-central-1'],
+  tags: ['temporary'],
+  request: {
+    method: 'GET',
+    url: 'https://mothtape.vercel.app/api/puzzles/today',
+    assertions: [
+      AssertionBuilder.statusCode().equals(200),
+      // deliberately unmet: no puzzle has id 999
+      AssertionBuilder.jsonBody('$.puzzle.id').equals('999'),
+    ],
+  },
+})
