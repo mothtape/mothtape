@@ -1,0 +1,66 @@
+diff --git a/src/activity/handler.ts b/src/activity/handler.ts
+--- a/src/activity/handler.ts
++++ b/src/activity/handler.ts
+@@ -1,9 +1,27 @@
+-import type { HttpResult } from "../lib/http";
++import { httpError, type HttpResult } from "../lib/http";
+ import type { ActivityStore } from "./store";
+ 
+ export type FeedRequest = { userId: string; query: URLSearchParams };
+ 
++const PAGE_SIZE = 20;
++
+ export function handleActivityFeed(req: FeedRequest, store: ActivityStore): HttpResult {
+-  const items = store.listForUser(req.userId);
+-  return { status: 200, body: { items } };
++  const page = parsePage(req.query.get("page"));
++  if (page === null) return httpError(400, "invalid_page");
++
++  const total = store.countForUser(req.userId);
++  const items = store.listForUser(req.userId, {
++    offset: page * PAGE_SIZE,
++    limit: PAGE_SIZE,
++  });
++  return {
++    status: 200,
++    body: { items, page, totalPages: Math.ceil(total / PAGE_SIZE) },
++  };
++}
++
++function parsePage(raw: string | null): number | null {
++  if (raw === null) return 1;
++  const page = Number(raw);
++  return Number.isInteger(page) && page >= 1 ? page : null;
+ }
+diff --git a/src/activity/store.ts b/src/activity/store.ts
+--- a/src/activity/store.ts
++++ b/src/activity/store.ts
+@@ -5,16 +5,23 @@ export type ActivityEvent = {
+   createdAt: number;
+ };
+ 
++export type PageQuery = { offset: number; limit: number };
++
+ export type ActivityStore = {
+-  listForUser(userId: string): ActivityEvent[];
++  listForUser(userId: string, query: PageQuery): ActivityEvent[];
++  countForUser(userId: string): number;
+ };
+ 
+ export function createMemoryStore(events: ActivityEvent[]): ActivityStore {
++  const forUser = (userId: string) => events.filter((e) => e.userId === userId);
+   return {
+-    listForUser(userId) {
+-      return events
+-        .filter((e) => e.userId === userId)
+-        .sort((a, b) => b.createdAt - a.createdAt);
++    listForUser(userId, { offset, limit }) {
++      return forUser(userId)
++        .sort((a, b) => b.createdAt - a.createdAt)
++        .slice(offset, offset + limit);
++    },
++    countForUser(userId) {
++      return forUser(userId).length;
+     },
+   };
+ }
