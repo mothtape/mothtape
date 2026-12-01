@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
 import { withoutGitHubTokens } from "./credentials";
 import { run } from "./sh";
 
@@ -31,6 +33,13 @@ export type AgentOptions = {
  * and leaves ignored files alone, so review or ticket text cannot talk the agent into
  * deleting files elsewhere on the machine. Plain `rm` would take any path.
  */
+/**
+ * Qodo's Agentic Toolbox for the agent: the installed skills (Codebase Wisdom, Reviewer,
+ * Review Resolver, Get Rules) and the read-only `qodo read` gateway they call. Nothing
+ * here can write to Qodo or GitHub.
+ */
+export const QODO_TOOLS = ["Skill", "Bash(qodo read *)", "Bash(qodo --version)", "Bash(qodo whoami *)"];
+
 export const CODING_TOOLS = [
   "Read",
   "Edit",
@@ -44,11 +53,20 @@ export const CODING_TOOLS = [
   "Bash(git status *)",
   "Bash(git rm *)",
   "Bash(git clean -f -- *)",
-  "Bash(qodo read *)",
+  ...QODO_TOOLS,
 ];
 
 /** Tools for investigation only: no edits. */
-export const READ_ONLY_TOOLS = ["Read", "Glob", "Grep", "Bash(git log *)", "Bash(git diff *)", "Bash(qodo read *)"];
+export const READ_ONLY_TOOLS = ["Read", "Glob", "Grep", "Bash(git log *)", "Bash(git diff *)", ...QODO_TOOLS];
+
+/** Puts the Qodo CLI's install directory first on PATH, so `qodo` resolves inside the agent's shell. */
+export function withQodoOnPath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const dir = join(homedir(), ".qodo", "bin");
+  const key = Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH";
+  const current = env[key] ?? "";
+  if (current.split(delimiter).includes(dir)) return env;
+  return { ...env, [key]: current ? `${dir}${delimiter}${current}` : dir };
+}
 
 /**
  * Runs Claude Code headless. The agent never sees GitHub credentials, so it cannot
@@ -69,7 +87,7 @@ export function runAgent<T = unknown>(prompt: string, opts: AgentOptions): Agent
   if (opts.model) args.push("--model", opts.model);
   if (opts.jsonSchema) args.push("--json-schema", JSON.stringify(opts.jsonSchema));
 
-  const env = withoutGitHubTokens({ ...process.env, ...opts.env });
+  const env = withQodoOnPath(withoutGitHubTokens({ ...process.env, ...opts.env }));
 
   const started = Date.now();
   const r = run("claude", args, { cwd: opts.cwd, env, timeout: opts.timeoutMs ?? 30 * 60_000 });

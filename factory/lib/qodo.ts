@@ -197,3 +197,20 @@ export function standardsFor(cwd: string, repoSlug: string, title: string, body:
   const query = `Name: ${title}\nContent: ${body.slice(0, 3000)}`;
   return call(["read", "rules", "search", "--query", query, "--top-k", "20", "--scopes", `/${repoSlug}/`, "--json"], cwd);
 }
+
+/** The Agentic Toolbox skills the factory's agents use. */
+export const QODO_SKILLS = ["qodo-codebase-wisdom", "qodo-review", "qodo-review-resolver", "qodo-get-rules"];
+
+/**
+ * Installs the Qodo skills into a checkout for Claude Code (project scope, so they travel
+ * with the worktree and never touch a person's global setup). Returns the skills that
+ * failed, so a run can say exactly which tools its agent did not have.
+ */
+export function installQodoSkills(cwd: string): string[] {
+  const [cmd, pre] = qodoCommand();
+  return QODO_SKILLS.filter((name) => {
+    const r = run(cmd, [...pre, "skills", "install", name, "--project", "--agent", "claude-code", "--yes"], { cwd, timeout: 5 * 60_000 });
+    return r.code !== 0 || /could not verify|not available/i.test(r.stdout + r.stderr);
+  });
+}
+

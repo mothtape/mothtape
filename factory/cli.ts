@@ -30,16 +30,7 @@ import {
   tryLocalGit,
 } from "./lib/git";
 import * as gh from "./lib/github";
-import {
-  dismiss,
-  localReview,
-  markImplemented,
-  normalizeFindings,
-  prFindings,
-  reviewSessionOf,
-  reviewStateOf,
-  standardsFor,
-} from "./lib/qodo";
+import { dismiss, installQodoSkills, localReview, markImplemented, normalizeFindings, prFindings, reviewSessionOf, reviewStateOf, standardsFor } from "./lib/qodo";
 import { assessReadiness, FORK_REASON, type Readiness } from "./lib/readiness";
 import { must, run } from "./lib/sh";
 import { acceptanceCriteria, prompt, slugify } from "./lib/template";
@@ -109,6 +100,8 @@ type RunRecord = {
   standards: string[];
   /** Set when the Qodo standards lookup failed, so the agent worked without them. */
   standardsError?: string;
+  /** Qodo skills that could not be installed for the agent; empty means it had the full toolbox. */
+  qodoSkillsMissing?: string[];
   plan?: string;
   criteria: { criterion: string; evidence: string; met: boolean }[];
   rounds: Round[];
@@ -295,6 +288,10 @@ function workTicket(issue: gh.Issue, rec: RunRecord, policy: GatePolicy, repoSlu
   gh.comment(n, `Picked up by the factory (${rec.runUrl}). Branch \`${branch}\`.`);
   const workspace = prepareWorkspace(branch, inPlace, n, repoSlug);
   const { cwd } = workspace;
+
+  // 0. Give the agent Qodo's Agentic Toolbox (Codebase Wisdom, Reviewer, Review Resolver, Get Rules).
+  rec.qodoSkillsMissing = installQodoSkills(cwd);
+  log(rec.qodoSkillsMissing.length ? `qodo skills MISSING: ${rec.qodoSkillsMissing.join(", ")}` : "qodo skills: installed");
 
   // 1. Standards Qodo says apply to this ticket. A failed lookup is recorded and shown on the
   //    issue and in the PR, so it is never mistaken for "no standards apply".
