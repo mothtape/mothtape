@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { siteUrl } from "@/core/og";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -13,6 +14,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  // Same origin at build time and per request, so the prerendered og:image tag is the only one.
+  metadataBase: siteUrl(process.env),
   title: "Mothtape · one PR, one problem, every day",
   description: "A daily code-review game. Every day one pull request hides one problem: a bug, a rule violation or a requirement gap. Find the line, then see what Qodo found on the same diff.",
 };

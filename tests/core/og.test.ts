@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ogCard } from "@/core/og";
+import { ogCard, siteUrl } from "@/core/og";
 import { todayPuzzle } from "@/core/schedule";
 import type { PuzzleMeta } from "@/core/puzzle";
 import type { DiffFile } from "@/core/diff";
@@ -63,5 +63,19 @@ describe("ogCard", () => {
     const json = JSON.stringify(ogCard({ ...METAS[0]!, diff } as PuzzleMeta, "2026-12-01"));
     expect(json).not.toContain("src/export/handler.ts");
     for (const line of diff[0]!.lines) expect(json).not.toContain(line.text);
+  });
+});
+
+describe("siteUrl", () => {
+  it("is the production address on Vercel", () => {
+    expect(siteUrl({ VERCEL_PROJECT_PRODUCTION_URL: "mothtape.example" }).href).toBe("https://mothtape.example/");
+  });
+
+  it("does not follow the server port, so the build-time shell and the per-request render agree", () => {
+    // `next build` runs without PORT; `next start -p 3100` sets it. A different origin means a second og:image tag.
+    const atBuild = siteUrl({});
+    const atRequest = siteUrl({ PORT: "3100" });
+    expect(atRequest.href).toBe(atBuild.href);
+    expect(atBuild.href).toBe("http://localhost:3000/");
   });
 });
