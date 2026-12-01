@@ -55,3 +55,44 @@ Each puzzle lives in `puzzles/NNN-slug/`:
 | `check.test.ts` | proves the problem is real: the defect reproduces on `after/` and the fix resolves it on `fixed/` |
 
 `npm run verify:puzzles` rejects a puzzle whose diff is stale, whose answer is not a line of the diff, or whose answer names a rule or criterion that does not exist.
+
+## The factory
+
+Puzzles and features are built by a ticket-to-PR factory: a GitHub issue with acceptance criteria goes in, a pull request that passed a local Qodo review gate comes out, and a person merges. How it works, the diagram and every gate: [`factory/README.md`](factory/README.md).
+
+### Set up the factory
+
+What you need, from a clean checkout:
+
+| Tool | Why | How |
+|---|---|---|
+| Node 22.13+ and `npm ci` | the project and the runner (`npx tsx factory/cli.ts`) | — |
+| GitHub CLI `gh`, logged in with write access to the repository | reads tickets, opens PRs, posts readiness | `gh auth login`; check with `gh auth status` |
+| Claude Code CLI `claude` | the coding agent, run headless | `npm install -g @anthropic-ai/claude-code@2.1.333`, then `claude` once to log in (or set `CLAUDE_CODE_OAUTH_TOKEN`). **Uses your Claude plan or API credit.** |
+| Qodo CLI `qodo` 2.9.1 | local review, standards, Codebase Wisdom, PR findings | Linux/macOS: `sh factory/install-qodo.sh` (pinned version, sha256-checked) and add `~/.qodo/bin` to `PATH`. Windows: Qodo's own installer. Then `qodo login`, or set `QODO_API_KEY` (Qodo portal → API keys) and `QODO_BASE_URL=https://sdk.qodo.ai`. **Needs a Qodo account; the trial has 100 reviews a day.** |
+
+Check it without changing anything:
+
+```sh
+gh auth status
+claude --version
+qodo whoami                                  # or: qodo read whoami --json
+npm run check                                # the project's own gate
+npx tsx factory/cli.ts pick                  # read-only: which ticket the factory would take next, and whether it passes intake
+npx tsx factory/cli.ts readiness --pr 16     # read-only: route a merged PR; nothing is posted without --post
+```
+
+A safe first run: write an issue with the **Ticket** form (it has an *Acceptance criteria* section), add the `ready-for-agent` label yourself (the label must come from someone with write access), then `npx tsx factory/cli.ts run --issue <N>`. The run creates a branch and a PR, comments on the issue, and spends agent and Qodo credits. It never merges.
+
+### Run it on GitHub Actions
+
+`.github/workflows/factory.yml` runs the same command when a maintainer adds `ready-for-agent`, every night at 02:10 UTC, or from the Actions tab. It needs:
+
+| Name | Kind | What |
+|---|---|---|
+| `FACTORY_GH_TOKEN` | secret | fine-grained token for this repository: contents, issues and pull requests read/write. The runner pushes and opens PRs with it; the agent never sees it |
+| `QODO_API_KEY` | secret | Qodo API key |
+| `CLAUDE_CODE_OAUTH_TOKEN` | secret | from `claude setup-token` |
+| `QODO_BASE_URL` | variable | `https://sdk.qodo.ai` |
+
+`readiness.yml` re-routes every PR when CI finishes, Qodo comments or commits arrive, using the workflow's own token. Qodo's GitHub app must be installed on the repository, and `.pr_agent.toml` keeps `ignore_bot_pr = false` so the factory's PRs get reviewed.
