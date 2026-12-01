@@ -2,12 +2,19 @@ import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 
 export type RunResult = { code: number; stdout: string; stderr: string };
 
-/** Runs a command without a shell. Never throws; callers decide what a non-zero exit means. */
+/**
+ * npm and npx are .cmd shims on Windows and can only start through a shell. Everything
+ * else (git, gh, claude, node) starts directly, so arguments such as a multi-line prompt
+ * reach the program intact: cmd.exe would cut them at the first newline.
+ */
+const NEEDS_SHELL_ON_WINDOWS = new Set(["npm", "npx"]);
+
+/** Runs a command. Never throws; callers decide what a non-zero exit means. */
 export function run(cmd: string, args: string[], opts: SpawnSyncOptions = {}): RunResult {
   const r = spawnSync(cmd, args, {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
-    shell: process.platform === "win32" && !cmd.includes("/") && !cmd.includes("\\"),
+    shell: process.platform === "win32" && NEEDS_SHELL_ON_WINDOWS.has(cmd),
     ...opts,
   });
   return {
