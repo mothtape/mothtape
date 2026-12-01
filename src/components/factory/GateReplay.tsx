@@ -5,6 +5,7 @@ import { useReducedMotion } from "../useReducedMotion";
 import { classNames } from "../cx";
 import s from "./factory.module.css";
 import { ARTIFACTS, GATES, ROWS, STEPS, stepIndex } from "./replayScript";
+import { watchPlayable } from "./visibility";
 
 const cx = classNames(s);
 
@@ -108,7 +109,7 @@ const INITIAL: State = {
 export function GateReplay() {
   const reduced = useReducedMotion();
   const [state, dispatch] = useReducer(reduce, INITIAL);
-  const [visible, setVisible] = useState(true);
+  const [visible, setVisible] = useState(false);
   const [started, setStarted] = useState(false);
 
   const figure = useRef<HTMLElement>(null);
@@ -130,16 +131,10 @@ export function GateReplay() {
   useEffect(() => {
     const el = figure.current;
     if (!el) return;
-    const io = new IntersectionObserver(([e]) => setVisible(Boolean(e?.isIntersecting) && !document.hidden), {
-      threshold: 0.2,
-    });
-    io.observe(el);
-    const onVisibility = () => setVisible(!document.hidden);
-    document.addEventListener("visibilitychange", onVisibility);
+    const stop = watchPlayable(el, setVisible);
     const t = window.setTimeout(() => setStarted(true), 700);
     return () => {
-      io.disconnect();
-      document.removeEventListener("visibilitychange", onVisibility);
+      stop();
       window.clearTimeout(t);
     };
   }, []);
@@ -330,6 +325,7 @@ export function GateReplay() {
                   className={cx("st", g.q && "q", past && "is-past", active && "is-active")}
                   aria-expanded={state.open === k}
                   aria-controls="gate-sheet"
+                  aria-current={active ? "step" : undefined}
                   onClick={() => dispatch({ type: "toggleGate", gate: k })}
                 >
                   <span className={cx("node")} data-node="" />
@@ -448,7 +444,10 @@ export function GateReplay() {
             <div className={cx("sweep")} ref={sweepLine} aria-hidden="true" />
           </div>
           <div className={cx("p-foot")}>
-            <span className={cx("status", state.statusOut && !reduced && "out")}>{STEPS[statusStep]!.status}</span>
+            {/* A polite live region: screen readers hear each step as it lands; Pause stops it. */}
+            <span className={cx("status", state.statusOut && !reduced && "out")} role="status">
+              {STEPS[statusStep]!.status}
+            </span>
             <span className={cx("clock")}>{current.clock} UTC</span>
           </div>
 

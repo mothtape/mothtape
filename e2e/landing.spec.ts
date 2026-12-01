@@ -59,6 +59,8 @@ test("the archive is a placeholder with a way back", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Archive" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "The archive is coming." })).toBeVisible();
+  // Answers leave the server only with a solving guess; the placeholder must not promise more.
+  await expect(page.getByRole("main")).not.toContainText(/answer/i);
   await page.getByRole("link", { name: "Back to the start" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "See how you read a diff." })).toBeVisible();
 });

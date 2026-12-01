@@ -16,8 +16,8 @@ export default function ArchivePage() {
       <p className={cx("kicker")}>Archive</p>
       <h1 className={cx("title")}>The archive is coming.</h1>
       <p className={cx("intro")}>
-        Every past pull request will be here to replay, with its ticket, its house rules and the answer once you have
-        played it. Until then, today&apos;s PR is open.
+        Every past pull request will be here to replay, with its ticket and its house rules. Until then, today&apos;s
+        PR is open.
       </p>
       <p className={cx("status", "links")}>
         <Link className="btn" href="/play">
