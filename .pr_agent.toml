@@ -1,5 +1,17 @@
 # Qodo code review configuration.
+[github_app]
 # Factory pull requests are opened by an automated runner, so they must not be
 # skipped as bot PRs.
-[github_app]
 ignore_bot_pr = false
+
+[review_agent]
+# REVIEW.md at the repository root explains what a puzzle PR is and what to catch.
+enable_review_md = true
+# Puzzle answer keys and the factory's own gate deserve the slower, deeper review.
+override_effort = "standard"
+
+[review_agent_ux]
+# List the rules, skills, tickets and files each review used, so we can tell
+# whether the reviewer actually read the ticket.
+show_context_used = true
+severity_terminology = "high_medium_low"
