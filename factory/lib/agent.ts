@@ -35,6 +35,8 @@ export const CODING_TOOLS = [
   "Bash(npx tsx scripts/*)",
   "Bash(git diff *)",
   "Bash(git status *)",
+  "Bash(git rm *)",
+  "Bash(rm *)",
   "Bash(qodo read *)",
 ];
 

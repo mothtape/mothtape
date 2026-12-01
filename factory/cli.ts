@@ -6,13 +6,13 @@
  *                                               take a ticket from intake to an open, gated PR
  *   tsx factory/cli.ts readiness --pr N [--post]
  *                                               route a PR: wait / fix / human / eligible
- *   tsx factory/cli.ts resolve --pr N [--in-place]
+ *   tsx factory/cli.ts resolve --pr N [--in-place] [--decisions file.md]
  *                                               Review Resolver loop on the PR's open Qodo findings
  *
  * The coding agent edits files and runs checks. Everything that leaves the machine
  * (commits, pushes, PRs, labels, comments) is done here, after the gates.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CODING_TOOLS, READ_ONLY_TOOLS, runAgent } from "./lib/agent";
 import { evaluateLocalGate, loadPolicy, type LocalGateResult } from "./lib/gate";
@@ -316,6 +316,7 @@ async function runTicket(issueNo: number | undefined, inPlace: boolean): Promise
         round,
         maxRounds: max,
         findings: JSON.stringify({ findings, failingChecks: checks.ok ? null : checks.tail }, null, 2),
+        decisions: "none yet",
       }),
       { cwd, allowedTools: CODING_TOOLS, jsonSchema: FIX_SCHEMA, env: qodoEnv() },
     );
@@ -496,8 +497,10 @@ function readiness(n: number, post: boolean): Readiness {
  * (mark-implemented with what changed, or dismiss with the evidence) and pushes.
  * Qodo re-reviews the new head; readiness decides what happens next.
  */
-async function resolvePull(n: number, inPlace: boolean): Promise<number> {
+async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string): Promise<number> {
   const policy = loadPolicy();
+  if (decisionsFile && !existsSync(decisionsFile)) throw new Error(`decisions file not found: ${decisionsFile}`);
+  const decisions = decisionsFile ? readFileSync(decisionsFile, "utf8").trim() : "none yet";
   const pr = gh.getPull(n);
   const found = prFindings(ROOT, pr.url);
   if (!found.ok) {
@@ -529,6 +532,7 @@ async function resolvePull(n: number, inPlace: boolean): Promise<number> {
       round: 1,
       maxRounds: 1,
       findings: JSON.stringify({ source: "Qodo PR review", pr: pr.url, findings: open }, null, 2),
+      decisions,
     }),
     { cwd, allowedTools: CODING_TOOLS, jsonSchema: FIX_SCHEMA, env: qodoEnv() },
   );
@@ -547,7 +551,11 @@ async function resolvePull(n: number, inPlace: boolean): Promise<number> {
   const invalid = triage.filter((t) => t.verdict === "invalid");
   const human = triage.filter((t) => t.verdict === "needs-human");
 
-  if (changedFiles(cwd).length) {
+  if (!valid.length) {
+    // Nothing was fixed, so nothing is pushed: drop any scratch work the agent left behind.
+    run("git", ["checkout", "--", "."], { cwd });
+    run("git", ["clean", "-fd", "-e", ".factory-review-context.json"], { cwd });
+  } else if (changedFiles(cwd).length) {
     must("git", ["add", "-A", "--", ".", ":!.factory-review-context.json"], { cwd });
     must("git", ["commit", "-m", `fix: address Qodo review findings on #${n}`, "-m", fix.structured.changes], { cwd });
     must("git", ["push", "origin", `HEAD:${pr.headRefName}`], { cwd });
@@ -599,9 +607,9 @@ async function main(): Promise<number> {
   if (cmd === "resolve") {
     const n = Number(arg("pr"));
     if (!n) throw new Error("--pr N is required");
-    return resolvePull(n, flag("in-place"));
+    return resolvePull(n, flag("in-place"), arg("decisions"));
   }
-  console.error("usage: tsx factory/cli.ts pick | run [--issue N] [--in-place] | readiness --pr N [--post] | resolve --pr N [--in-place]");
+  console.error("usage: tsx factory/cli.ts pick | run [--issue N] [--in-place] | readiness --pr N [--post] | resolve --pr N [--in-place] [--decisions file.md]");
   return 64;
 }
 
