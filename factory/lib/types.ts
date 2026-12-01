@@ -1,0 +1,53 @@
+export type Severity = "high" | "medium" | "low";
+
+export type FindingKind = "bug" | "rule" | "requirement" | "other";
+
+/** A review finding, normalized from Qodo's local review or PR review output. */
+export type Finding = {
+  id: string;
+  title: string;
+  severity: Severity;
+  kind: FindingKind;
+  file?: string;
+  line?: number;
+  status: "open" | "resolved" | "dismissed" | "outdated";
+};
+
+/** The agent's call on a finding after checking it against the code and the ticket. */
+export type Triage = {
+  id: string;
+  verdict: "valid" | "invalid" | "needs-human";
+  evidence: string;
+};
+
+export type GatePolicy = {
+  version: 1;
+  local_review: {
+    must_fix: Severity[];
+    flag: Severity[];
+    unknown_severity_as: Severity;
+    max_rounds: number;
+    stall_rounds: number;
+  };
+  pull_request: {
+    required_checks: string[];
+    require_review_of_head: boolean;
+    block_on: Severity[];
+  };
+  protected_paths: string[];
+};
+
+export type CheckRun = {
+  name: string;
+  status: "queued" | "in_progress" | "completed";
+  conclusion: "success" | "failure" | "cancelled" | "skipped" | "neutral" | "timed_out" | "action_required" | null;
+};
+
+export type ReviewState = {
+  /** Commit the latest completed Qodo review covered, or null if there is none. */
+  reviewedSha: string | null;
+  /** Qodo posted a review but skipped it (tiny PR, unsupported files). */
+  skipped: boolean;
+  /** A review is currently running. */
+  inProgress: boolean;
+};

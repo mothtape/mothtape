@@ -1,0 +1,514 @@
+/**
+ * The Mothtape factory runner.
+ *
+ *   tsx factory/cli.ts pick                     print the next ticket the factory would take
+ *   tsx factory/cli.ts run [--issue N] [--in-place]
+ *                                               take a ticket from intake to an open, gated PR
+ *   tsx factory/cli.ts readiness --pr N [--post]
+ *                                               route a PR: wait / fix / human / eligible
+ *
+ * The coding agent edits files and runs checks. Everything that leaves the machine
+ * (commits, pushes, PRs, labels, comments) is done here, after the gates.
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { CODING_TOOLS, READ_ONLY_TOOLS, runAgent } from "./lib/agent";
+import { evaluateLocalGate, loadPolicy, type LocalGateResult } from "./lib/gate";
+import * as gh from "./lib/github";
+import { localReview, normalizeFindings, prFindings, standardsFor } from "./lib/qodo";
+import { assessReadiness, type Readiness } from "./lib/readiness";
+import { must, run } from "./lib/sh";
+import { acceptanceCriteria, prompt, slugify } from "./lib/template";
+import type { Finding, Triage } from "./lib/types";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const RUNS_DIR = join(ROOT, ".factory", "runs");
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 ? process.argv[i + 1] : undefined;
+}
+const flag = (name: string) => process.argv.includes(`--${name}`);
+const log = (...a: unknown[]) => console.log(`[factory ${new Date().toISOString().slice(11, 19)}]`, ...a);
+const runUrl = () =>
+  process.env.GITHUB_RUN_ID
+    ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
+    : "a local run";
+
+// ---------------------------------------------------------------- intake
+
+type Intake = { ok: true; issue: gh.Issue } | { ok: false; issue: gh.Issue; reason: string };
+
+function intake(issue: gh.Issue): Intake {
+  if (issue.state !== "OPEN") return { ok: false, issue, reason: "the ticket is closed" };
+  const labeler = gh.labeledBy(issue.number, gh.LABELS.ready);
+  if (!labeler || !gh.canWrite(labeler)) {
+    return { ok: false, issue, reason: `the \`${gh.LABELS.ready}\` label must be added by a maintainer (was: ${labeler ?? "nobody"})` };
+  }
+  if (acceptanceCriteria(issue.body).length === 0) {
+    return { ok: false, issue, reason: "the ticket has no acceptance criteria, so there is nothing to verify the work against" };
+  }
+  return { ok: true, issue };
+}
+
+function pick(): gh.Issue | null {
+  for (const issue of gh.listReadyIssues()) {
+    const names = issue.labels.map((l) => l.name);
+    if (names.includes(gh.LABELS.working) || names.includes(gh.LABELS.needsHelp)) continue;
+    return issue;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- run record
+
+type Round = {
+  round: number;
+  checks: "pass" | "fail";
+  findings: Finding[];
+  gate: LocalGateResult["status"];
+  triage: Triage[];
+  agentCostUsd: number;
+};
+
+type RunRecord = {
+  issue: number;
+  branch: string;
+  startedAt: string;
+  finishedAt?: string;
+  outcome?: "pr-opened" | "needs-help" | "rejected-at-intake";
+  reason?: string;
+  standards: string[];
+  plan?: string;
+  criteria: { criterion: string; evidence: string; met: boolean }[];
+  rounds: Round[];
+  pr?: string;
+  costUsd: number;
+  runUrl: string;
+};
+
+function saveRecord(rec: RunRecord): string {
+  mkdirSync(RUNS_DIR, { recursive: true });
+  const file = join(RUNS_DIR, `${rec.startedAt.replace(/[:.]/g, "-")}-issue-${rec.issue}.json`);
+  writeFileSync(file, JSON.stringify(rec, null, 2));
+  return file;
+}
+
+function stopForHelp(rec: RunRecord, reason: string, detail = ""): number {
+  rec.outcome = "needs-help";
+  rec.reason = reason;
+  rec.finishedAt = new Date().toISOString();
+  saveRecord(rec);
+  gh.editLabels(rec.issue, [gh.LABELS.needsHelp], [gh.LABELS.working]);
+  gh.comment(
+    rec.issue,
+    [`**The factory stopped and needs a person.** ${reason}`, detail, `Run: ${rec.runUrl}`].filter(Boolean).join("\n\n"),
+  );
+  log("stopped:", reason);
+  return 2;
+}
+
+// ---------------------------------------------------------------- structured outputs
+
+const PLAN_SCHEMA = {
+  type: "object",
+  properties: {
+    fits: { type: "boolean" },
+    reuse: { type: "array", items: { type: "string" } },
+    affected: { type: "array", items: { type: "string" } },
+    criteriaIssues: { type: "array", items: { type: "string" } },
+    plan: { type: "array", items: { type: "string" } },
+    unknowns: { type: "array", items: { type: "string" } },
+  },
+  required: ["fits", "plan", "affected", "criteriaIssues", "unknowns"],
+};
+
+const IMPL_SCHEMA = {
+  type: "object",
+  properties: {
+    criteria: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { criterion: { type: "string" }, evidence: { type: "string" }, met: { type: "boolean" } },
+        required: ["criterion", "evidence", "met"],
+      },
+    },
+    summary: { type: "string" },
+  },
+  required: ["criteria", "summary"],
+};
+
+const FIX_SCHEMA = {
+  type: "object",
+  properties: {
+    triage: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          verdict: { enum: ["valid", "invalid", "needs-human"] },
+          evidence: { type: "string" },
+        },
+        required: ["id", "verdict", "evidence"],
+      },
+    },
+    changes: { type: "string" },
+  },
+  required: ["triage", "changes"],
+};
+
+type Plan = { fits: boolean; reuse?: string[]; affected: string[]; criteriaIssues: string[]; plan: string[]; unknowns: string[] };
+type Impl = { criteria: RunRecord["criteria"]; summary: string };
+type Fix = { triage: Triage[]; changes: string };
+
+const bullets = (xs: string[] = []) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : "- none");
+
+// ---------------------------------------------------------------- the run
+
+function prepareWorkspace(branch: string, inPlace: boolean, n: number): string {
+  must("git", ["fetch", "origin", "main"], { cwd: ROOT });
+  if (inPlace) {
+    must("git", ["checkout", "-B", branch, "origin/main"], { cwd: ROOT });
+    return ROOT;
+  }
+  const dir = join(ROOT, ".factory", "work", String(n));
+  run("git", ["worktree", "remove", "--force", dir], { cwd: ROOT });
+  must("git", ["worktree", "add", "-B", branch, dir, "origin/main"], { cwd: ROOT });
+  must("npm", ["ci", "--no-audit", "--no-fund"], { cwd: dir });
+  return dir;
+}
+
+function runChecks(cwd: string): { ok: boolean; tail: string } {
+  const r = run("npm", ["run", "check"], { cwd, timeout: 15 * 60_000 });
+  return { ok: r.code === 0, tail: (r.stdout + r.stderr).split("\n").slice(-60).join("\n") };
+}
+
+function changedFiles(cwd: string): string[] {
+  return must("git", ["status", "--porcelain"], { cwd })
+    .split("\n")
+    .map((l) => l.slice(3).trim())
+    .filter((p) => p && !p.startsWith(".factory"));
+}
+
+async function runTicket(issueNo: number | undefined, inPlace: boolean): Promise<number> {
+  const policy = loadPolicy();
+  const repoSlug = gh.repo();
+  const issue = issueNo ? gh.getIssue(issueNo) : pick();
+  if (!issue) {
+    log("no ticket is ready for the factory");
+    return 0;
+  }
+  const n = issue.number;
+  const branch = `agent/${n}-${slugify(issue.title)}`;
+  const rec: RunRecord = {
+    issue: n,
+    branch,
+    startedAt: new Date().toISOString(),
+    standards: [],
+    criteria: [],
+    rounds: [],
+    costUsd: 0,
+    runUrl: runUrl(),
+  };
+
+  const gate = intake(issue);
+  if (!gate.ok) {
+    rec.outcome = "rejected-at-intake";
+    rec.reason = gate.reason;
+    saveRecord(rec);
+    gh.editLabels(n, [gh.LABELS.needsHelp], [gh.LABELS.ready]);
+    gh.comment(n, `**The factory did not start this ticket:** ${gate.reason}.`);
+    log("intake rejected:", gate.reason);
+    return 2;
+  }
+
+  log(`ticket #${n}: ${issue.title}`);
+  gh.editLabels(n, [gh.LABELS.working], [gh.LABELS.ready]);
+  gh.comment(n, `Picked up by the factory (${rec.runUrl}). Branch \`${branch}\`.`);
+  const cwd = prepareWorkspace(branch, inPlace, n);
+
+  // 1. Standards Qodo says apply to this ticket.
+  const std = standardsFor(cwd, repoSlug, issue.title, issue.body);
+  rec.standards = std.ok ? normalizeStandards(std.raw) : [];
+  const standards = rec.standards.length ? bullets(rec.standards) : "(none returned)";
+  log(`standards: ${rec.standards.length}`);
+
+  // 2. Investigate before building (Codebase Wisdom).
+  const inv = runAgent<Plan>(prompt("investigate", { ...ticketValues(issue), standards }), {
+    cwd,
+    allowedTools: READ_ONLY_TOOLS,
+    jsonSchema: PLAN_SCHEMA,
+    timeoutMs: 15 * 60_000,
+  });
+  rec.costUsd += inv.costUsd;
+  if (!inv.ok || !inv.structured) return stopForHelp(rec, "the investigation step failed", inv.error ?? "");
+  const plan = inv.structured;
+  rec.plan = bullets(plan.plan);
+  gh.comment(
+    n,
+    [
+      "### Factory investigation",
+      `**Fits the project:** ${plan.fits ? "yes" : "no"}`,
+      "**Reuse**",
+      bullets(plan.reuse),
+      "**Affected**",
+      bullets(plan.affected),
+      "**Acceptance criteria questions**",
+      bullets(plan.criteriaIssues),
+      "**Plan**",
+      bullets(plan.plan),
+      "**Unknowns**",
+      bullets(plan.unknowns),
+    ].join("\n"),
+  );
+  if (!plan.fits) return stopForHelp(rec, "the investigation says the ticket does not fit the project as written", bullets(plan.criteriaIssues));
+
+  // 3. Implement.
+  const impl = runAgent<Impl>(prompt("implement", { ...ticketValues(issue), plan: rec.plan, standards }), {
+    cwd,
+    allowedTools: CODING_TOOLS,
+    jsonSchema: IMPL_SCHEMA,
+    env: qodoEnv(),
+  });
+  rec.costUsd += impl.costUsd;
+  if (!impl.ok || !impl.structured) return stopForHelp(rec, "the implementation step failed", impl.error ?? "");
+  rec.criteria = impl.structured.criteria;
+  if (changedFiles(cwd).length === 0) return stopForHelp(rec, "the agent finished without changing any file");
+
+  // 4. Local quality gate: checks + Qodo review of uncommitted changes, fix, repeat.
+  const history: string[][] = [];
+  const memory = new Map<string, Triage>();
+  const max = policy.local_review.max_rounds;
+  let result: LocalGateResult | null = null;
+
+  for (let round = 1; round <= max; round++) {
+    const checks = runChecks(cwd);
+    const review = localReview(cwd, {
+      ticketUrl: issue.url,
+      context: { decisions: plan.plan, notes: `Factory run for ticket #${n}`, recent_work: [] },
+    });
+    if (!review.ok) {
+      // Fail closed: no review means no PR.
+      return stopForHelp(rec, "Qodo local review did not complete, so the gate cannot be evaluated", "```\n" + review.stderr.slice(0, 1500) + "\n```");
+    }
+    const findings = normalizeFindings(review.raw, policy.local_review.unknown_severity_as);
+    // Earlier rounds' verdicts carry over to the same finding when Qodo re-raises it.
+    const triage = remapTriage(findings, memory);
+    result = evaluateLocalGate(findings, triage, round, history, policy);
+    if (!checks.ok && result.status === "pass") result = { ...result, status: round >= max ? "exhausted" : "fix" };
+    rec.rounds.push({ round, checks: checks.ok ? "pass" : "fail", findings, gate: result.status, triage, agentCostUsd: 0 });
+    log(`round ${round}: checks ${checks.ok ? "pass" : "FAIL"}, ${findings.length} finding(s), gate ${result.status}`);
+
+    if (result.status === "pass") break;
+    if (result.status !== "fix") {
+      return stopForHelp(rec, gateReason(result), findingsTable(result.mustFix.concat(result.forHuman)));
+    }
+
+    history.push(result.mustFix.map((f) => f.id));
+    const fix = runAgent<Fix>(
+      prompt("fix", {
+        number: n,
+        title: issue.title,
+        round,
+        maxRounds: max,
+        findings: JSON.stringify({ findings, failingChecks: checks.ok ? null : checks.tail }, null, 2),
+      }),
+      { cwd, allowedTools: CODING_TOOLS, jsonSchema: FIX_SCHEMA, env: qodoEnv() },
+    );
+    rec.costUsd += fix.costUsd;
+    rec.rounds.at(-1)!.agentCostUsd = fix.costUsd;
+    if (!fix.ok || !fix.structured) return stopForHelp(rec, "the fix step failed", fix.error ?? "");
+    for (const t of fix.structured.triage) {
+      const f = findings.find((x) => x.id === t.id);
+      if (f) memory.set(key(f), t);
+    }
+    rec.rounds.at(-1)!.triage = fix.structured.triage;
+  }
+  if (!result || result.status !== "pass") return stopForHelp(rec, "the quality gate was not met");
+
+  // 5. Commit, push, open the PR. Only the runner can do this.
+  must("git", ["add", "-A", "--", ".", ":!.factory-review-context.json"], { cwd });
+  must("git", ["commit", "-m", `${commitType(issue)}: ${issue.title} (#${n})`, "-m", `Factory run: ${rec.runUrl}`], { cwd });
+  must("git", ["push", "--force-with-lease", "-u", "origin", branch], { cwd });
+  rec.outcome = "pr-opened";
+  rec.finishedAt = new Date().toISOString();
+  rec.pr = gh.createPull({ branch, title: issue.title, body: prBody(issue, rec, result, impl.structured.summary), labels: ["agent-pr"] });
+  saveRecord(rec);
+  gh.editLabels(n, [gh.LABELS.prOpen], [gh.LABELS.working]);
+  log("opened", rec.pr);
+  return 0;
+}
+
+const key = (f: Finding) => `${f.kind}|${f.file ?? ""}|${f.title.toLowerCase()}`;
+
+function remapTriage(findings: Finding[], memory: Map<string, Triage>): Triage[] {
+  return findings.flatMap((f) => {
+    const t = memory.get(key(f));
+    return t ? [{ ...t, id: f.id }] : [];
+  });
+}
+
+function gateReason(r: LocalGateResult): string {
+  switch (r.status) {
+    case "needs-human":
+      return "a review finding needs a product decision the ticket does not settle";
+    case "stalled":
+      return "the same blocking findings survived two fix rounds in a row";
+    case "exhausted":
+      return "blocking findings were still open after the last allowed round";
+    default:
+      return `gate status ${r.status}`;
+  }
+}
+
+function findingsTable(fs: Finding[]): string {
+  if (!fs.length) return "";
+  return ["| Severity | Type | Finding | Where |", "|---|---|---|---|", ...fs.map((f) => `| ${f.severity} | ${f.kind} | ${f.title.replace(/\|/g, "\\|")} | ${f.file ? `\`${f.file}${f.line ? `:${f.line}` : ""}\`` : ""} |`)].join("\n");
+}
+
+function prBody(issue: gh.Issue, rec: RunRecord, gate: LocalGateResult, summary: string): string {
+  const rounds = rec.rounds
+    .map((r) => {
+      const by = (s: string) => r.findings.filter((f) => f.severity === s && f.status === "open").length;
+      return `| ${r.round} | ${r.checks} | ${by("high")} / ${by("medium")} / ${by("low")} | ${r.gate} |`;
+    })
+    .join("\n");
+  return [
+    `Closes #${issue.number}`,
+    "",
+    `**Ticket:** ${issue.url}`,
+    "",
+    summary,
+    "",
+    "### Acceptance criteria",
+    ...rec.criteria.map((c) => `- [${c.met ? "x" : " "}] ${c.criterion} — ${c.evidence}`),
+    "",
+    "### Plan",
+    rec.plan ?? "",
+    "",
+    "### Local quality gate (Qodo review of uncommitted changes)",
+    "| Round | Checks | Open findings H / M / L | Gate |",
+    "|---|---|---|---|",
+    rounds,
+    "",
+    gate.disputed.length ? `**Disputed with evidence:**\n${findingsTable(gate.disputed)}` : "",
+    gate.flagged.length ? `**Low findings for the maintainer:**\n${findingsTable(gate.flagged)}` : "",
+    "",
+    `Standards applied: ${rec.standards.length ? rec.standards.length : "none returned"}. Factory run: ${rec.runUrl}`,
+    "",
+    "<details><summary>Run record</summary>",
+    "",
+    "```json",
+    JSON.stringify({ ...rec, rounds: rec.rounds.map((r) => ({ ...r, findings: r.findings.length })) }, null, 2),
+    "```",
+    "</details>",
+  ].join("\n");
+}
+
+function commitType(issue: gh.Issue): string {
+  const labels = issue.labels.map((l) => l.name);
+  if (labels.includes("bug")) return "fix";
+  if (labels.includes("puzzle")) return "puzzle";
+  if (labels.includes("docs")) return "docs";
+  return "feat";
+}
+
+function ticketValues(issue: gh.Issue) {
+  return { number: issue.number, title: issue.title, url: issue.url, body: issue.body };
+}
+
+function qodoEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const k of ["QODO_API_KEY", "QODO_BASE_URL"]) if (process.env[k]) env[k] = process.env[k]!;
+  return env;
+}
+
+function normalizeStandards(raw: unknown): string[] {
+  const out: string[] = [];
+  const walk = (x: unknown) => {
+    if (Array.isArray(x)) x.forEach(walk);
+    else if (x && typeof x === "object") {
+      const o = x as Record<string, unknown>;
+      const name = o.name ?? o.title;
+      if (typeof name === "string") out.push(typeof o.description === "string" ? `${name}: ${o.description}` : name);
+      else Object.values(o).forEach(walk);
+    }
+  };
+  walk(raw);
+  return [...new Set(out)].slice(0, 20);
+}
+
+// ---------------------------------------------------------------- readiness
+
+export function qodoReviewState(pr: gh.PullRequest): { reviewedSha: string | null; skipped: boolean; inProgress: boolean } {
+  const comments = gh.issueComments(pr.number).filter((c) => /qodo/i.test(c.user.login));
+  const text = comments.map((c) => c.body).join("\n");
+  const inProgress = comments.some((c) => /review in progress|reviewing/i.test(c.body) && !/completed/i.test(c.body));
+  const skipped = /review (was )?skipped|skipping review/i.test(text);
+  const shas = [...text.matchAll(/\b([0-9a-f]{7,40})\b/g)].map((m) => m[1]!).filter((s) => pr.headRefOid.startsWith(s) || s.length === 40);
+  const reviewedSha = shas.some((s) => pr.headRefOid.startsWith(s)) ? pr.headRefOid : (shas.at(-1) ?? null);
+  return { reviewedSha, skipped, inProgress };
+}
+
+function readiness(n: number, post: boolean): Readiness {
+  const policy = loadPolicy();
+  const pr = gh.getPull(n);
+  const review = qodoReviewState(pr);
+  const found = prFindings(ROOT, pr.url);
+  const findings = found.ok ? normalizeFindings(found.raw, policy.local_review.unknown_severity_as) : [];
+  const r = assessReadiness(
+    { headSha: pr.headRefOid, checks: gh.checkRuns(pr.headRefOid), review, findings, changedFiles: pr.files.map((f) => f.path) },
+    policy,
+  );
+  if (!found.ok) r.reasons.push("Qodo findings could not be read; treated as none, so this result needs a person to confirm");
+  if (post) {
+    const icon = { wait: "⏳", fix: "🔧", human: "🙋", eligible: "✅" }[r.route];
+    gh.upsertComment(
+      n,
+      "factory-readiness",
+      [
+        `### ${icon} Factory readiness: **${r.route}** for \`${pr.headRefOid.slice(0, 7)}\``,
+        bullets(r.reasons),
+        r.flagged.length ? `\n**Low findings for the maintainer**\n${findingsTable(r.flagged)}` : "",
+        "\n_A person always merges. `eligible` means every gate in factory/gate.yml passed for this exact commit._",
+      ].join("\n"),
+    );
+    const state = r.route === "eligible" ? "success" : r.route === "wait" ? "pending" : "failure";
+    gh.setStatus(pr.headRefOid, state, "factory/readiness", `${r.route}: ${r.reasons[0] ?? ""}`);
+  }
+  return r;
+}
+
+// ---------------------------------------------------------------- main
+
+async function main(): Promise<number> {
+  const cmd = process.argv[2];
+  if (cmd === "pick") {
+    const issue = pick();
+    console.log(issue ? JSON.stringify({ number: issue.number, title: issue.title, intake: intake(issue) }, null, 2) : "nothing to do");
+    return 0;
+  }
+  if (cmd === "run") {
+    const n = arg("issue");
+    return runTicket(n ? Number(n) : undefined, flag("in-place"));
+  }
+  if (cmd === "readiness") {
+    const n = Number(arg("pr"));
+    if (!n) throw new Error("--pr N is required");
+    const r = readiness(n, flag("post"));
+    console.log(JSON.stringify(r, null, 2));
+    return 0;
+  }
+  console.error("usage: tsx factory/cli.ts pick | run [--issue N] [--in-place] | readiness --pr N [--post]");
+  return 64;
+}
+
+main().then(
+  (code) => process.exit(code),
+  (e) => {
+    console.error(e instanceof Error ? e.message : e);
+    process.exit(1);
+  },
+);
