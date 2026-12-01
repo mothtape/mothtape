@@ -1,10 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { DiffFile, DiffLine } from "@/core/diff";
 import type { FindingType, Verdict } from "@/core/puzzle";
-
-export const MAX_ATTEMPTS = 3;
+import { MAX_TRIES } from "@/core/tries";
 
 const TYPE_LABELS: Record<FindingType, string> = {
   bug: "Bug",
@@ -14,7 +13,7 @@ const TYPE_LABELS: Record<FindingType, string> = {
 
 type Pick = { file: string; line: number };
 type Reveal = { answer: Pick & { type: FindingType }; explanation: string; fix: string };
-type Attempt = { pick: Pick; type: FindingType; verdict: Verdict };
+type Attempts = { triesLeft: number; solved: boolean };
 
 function rowClass(line: DiffLine, selected: boolean, answer: boolean): string {
   const base = "grid grid-cols-[3.5rem_3.5rem_1.25rem_1fr] font-mono text-[13px] leading-6 text-left w-full";
@@ -37,12 +36,34 @@ function rowClass(line: DiffLine, selected: boolean, answer: boolean): string {
 export function GuessBoard({ puzzleId, diff }: { puzzleId: string; diff: DiffFile[] }) {
   const [pick, setPick] = useState<Pick | null>(null);
   const [type, setType] = useState<FindingType | null>(null);
-  const [attempts, setAttempts] = useState<Attempt[]>([]);
-  const [reveal, setReveal] = useState<Reveal | null>(null);
+  const [last, setLast] = useState<Verdict | null>(null);
+  /** The server owns the budget; null until it has told us. */
+  const [triesLeft, setTriesLeft] = useState<number | null>(null);
+  const [solvedEarlier, setSolvedEarlier] = useState(false);
+  const [reveal, setReveal] = useState<(Reveal & { tries: number }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const done = reveal !== null || attempts.length >= MAX_ATTEMPTS;
+  // Ask for the real budget, so a reload does not hand out fresh tries on screen.
+  useEffect(() => {
+    let current = true;
+    fetch(`/api/attempts?puzzleId=${puzzleId}`)
+      .then((res) => (res.ok ? (res.json() as Promise<Attempts>) : null))
+      .then((json) => {
+        if (!current || !json) return;
+        setTriesLeft((t) => t ?? json.triesLeft); // a guess answered meanwhile is newer
+        setSolvedEarlier(json.solved);
+      })
+      .catch(() => {
+        // The first guess reports the budget too, and the server enforces it either way.
+      });
+    return () => {
+      current = false;
+    };
+  }, [puzzleId]);
+
+  const left = triesLeft ?? MAX_TRIES;
+  const done = reveal !== null || solvedEarlier || left <= 0;
 
   async function submit() {
     if (!pick || !type || done) return;
@@ -55,20 +76,24 @@ export function GuessBoard({ puzzleId, diff }: { puzzleId: string; diff: DiffFil
         body: JSON.stringify({ puzzleId, file: pick.file, line: pick.line, type }),
       });
       const json = await res.json();
+      if (res.status === 403 && json.error === "no_tries_left") {
+        setTriesLeft(0);
+        return;
+      }
       if (!res.ok) {
         setError(json.error === "invalid_line" ? "Pick a line that exists after the change." : "Something went wrong.");
         return;
       }
-      setAttempts((a) => [...a, { pick, type, verdict: json.verdict }]);
-      if (json.reveal) setReveal(json.reveal);
+      setTriesLeft(json.triesLeft);
+      setLast(json.verdict);
+      // Only misses spend tries, so the solving guess is the misses so far plus one.
+      if (json.reveal) setReveal({ ...json.reveal, tries: MAX_TRIES - json.triesLeft + 1 });
     } catch {
       setError("Network error. Try again.");
     } finally {
       setBusy(false);
     }
   }
-
-  const last = attempts.at(-1);
 
   return (
     <section aria-labelledby="diff-heading" className="flex flex-col gap-4">
@@ -138,23 +163,18 @@ export function GuessBoard({ puzzleId, diff }: { puzzleId: string; diff: DiffFil
           disabled={!pick || !type || busy || done}
           className="ml-auto rounded-md bg-amber-500 px-4 py-1.5 text-sm font-medium text-black disabled:opacity-40"
         >
-          Tape it ({MAX_ATTEMPTS - attempts.length} left)
+          Tape it ({left} left)
         </button>
       </fieldset>
 
       <div aria-live="polite" className="text-sm">
         {error && <p className="text-rose-600">{error}</p>}
-        {last && !reveal && (
-          <p>
-            {last.verdict.lineHit
-              ? "Right line, wrong kind of problem."
-              : "Not this line."}{" "}
-            {attempts.length >= MAX_ATTEMPTS && "No tries left today. The answer unlocks tomorrow."}
-          </p>
-        )}
+        {last && !reveal && <p>{last.lineHit ? "Right line, wrong kind of problem." : "Not this line."}</p>}
+        {!reveal && solvedEarlier && <p>You already solved this one. A new pull request opens tomorrow.</p>}
+        {!reveal && !solvedEarlier && left <= 0 && <p>No tries left. A new pull request opens tomorrow.</p>}
         {reveal && (
           <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-4">
-            <p className="font-medium">Solved in {attempts.length} {attempts.length === 1 ? "try" : "tries"}.</p>
+            <p className="font-medium">Solved in {reveal.tries} {reveal.tries === 1 ? "try" : "tries"}.</p>
             <p className="mt-1">
               {TYPE_LABELS[reveal.answer.type]} at {reveal.answer.file}:{reveal.answer.line}. {reveal.explanation}
             </p>

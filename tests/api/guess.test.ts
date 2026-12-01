@@ -29,6 +29,7 @@ describe("POST /api/guess", () => {
     const json = await res.json();
     expect(json.verdict).toEqual({ lineHit: true, typeHit: true, solved: true });
     expect(json.reveal.answer).toEqual({ file: "src/export/handler.ts", line: 17, type: "requirement" });
+    expect(json.triesLeft).toBe(3);
   });
 
   it("does not reveal anything on a miss", async () => {
@@ -36,6 +37,7 @@ describe("POST /api/guess", () => {
     const json = await res.json();
     expect(json.verdict.solved).toBe(false);
     expect(json.reveal).toBeUndefined();
+    expect(json.triesLeft).toBe(2);
   });
 
   it("right line, wrong type: lineHit only, no reveal", async () => {
