@@ -15,6 +15,17 @@ export function prompt(name: "investigate" | "implement" | "fix" | "ci", values:
   return fill(readFileSync(resolve(PROMPTS, `${name}.md`), "utf8"), values);
 }
 
+/** The ticket a PR description closes ("Closes #12", "fixes #3", "Resolves #7"), or null. */
+export function linkedIssue(body: string | null | undefined): number | null {
+  const m = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b/i.exec(body ?? "");
+  return m ? Number(m[1]) : null;
+}
+
+/** A ticket as the agent reads it: number, title, link and the full body with its acceptance criteria. */
+export function ticketText(issue: { number: number; title: string; url: string; body: string }): string {
+  return `#${issue.number} ${issue.title}\n${issue.url}\n\n${issue.body.trim()}`;
+}
+
 export function slugify(text: string, max = 40): string {
   return text
     .toLowerCase()

@@ -25,7 +25,7 @@ import * as gh from "./lib/github";
 import { dismiss, installQodoSkills, localReview, markImplemented, normalizeFindings, prFindings, reviewSessionOf, reviewStateOf, standardsFor } from "./lib/qodo";
 import { assessReadiness, FORK_REASON, type Readiness } from "./lib/readiness";
 import { must, run } from "./lib/sh";
-import { acceptanceCriteria, prompt, slugify } from "./lib/template";
+import { acceptanceCriteria, linkedIssue, prompt, slugify, ticketText } from "./lib/template";
 import type { Finding, GatePolicy, Triage } from "./lib/types";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -382,6 +382,7 @@ function workTicket(issue: gh.Issue, rec: RunRecord, policy: GatePolicy, repoSlu
         round,
         maxRounds: max,
         findings: JSON.stringify({ findings, failingChecks: checks.ok ? null : checks.tail }, null, 2),
+        ticket: ticketText(issue),
         decisions: "none yet",
       }),
       { cwd, allowedTools: CODING_TOOLS, jsonSchema: FIX_SCHEMA, env: qodoEnv() },
@@ -578,6 +579,20 @@ function readiness(n: number, post: boolean): Readiness {
 // ---------------------------------------------------------------- PR checkouts
 
 /**
+ * The ticket a PR closes, as the agent reads it. The agent has no GitHub access, so without
+ * this it fixes a PR blind to the ticket's acceptance criteria and limits.
+ */
+function linkedTicket(pr: gh.PullRequest): string {
+  const n = linkedIssue(pr.body);
+  if (n === null) return "(the PR description links no ticket: judge by the PR description and AGENTS.md)";
+  try {
+    return ticketText(gh.getIssue(n));
+  } catch {
+    return `(ticket #${n} could not be read: judge by the PR description and AGENTS.md)`;
+  }
+}
+
+/**
  * A checkout of the PR's branch for the agent: a fresh worktree (or the root with --in-place),
  * plus where to push and the object store, resolved before the agent can touch the checkout.
  */
@@ -649,6 +664,7 @@ async function ciFix(n: number, inPlace: boolean, decisionsFile?: string): Promi
       number: n,
       title: pr.title,
       sha: pr.headRefOid,
+      ticket: linkedTicket(pr),
       jobs: jobs.map((j) => `### ${j.name} (${j.conclusion})\n${j.url}\n\`\`\`\n${j.excerpt}\n\`\`\``).join("\n\n"),
       decisions,
     }),
@@ -740,6 +756,7 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
       round: 1,
       maxRounds: 1,
       findings: JSON.stringify({ source: "Qodo PR review", pr: pr.url, findings: open }, null, 2),
+      ticket: linkedTicket(pr),
       decisions,
     }),
     { cwd, allowedTools: CODING_TOOLS, jsonSchema: FIX_SCHEMA, env: qodoEnv() },

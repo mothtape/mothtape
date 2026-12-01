@@ -3,6 +3,9 @@ Qodo reviewed your uncommitted changes for ticket #{{number}} ({{title}}). This 
 Findings (JSON):
 {{findings}}
 
+The ticket (the source of truth for what was asked, including what must NOT change):
+{{ticket}}
+
 Decisions from the maintainer (authoritative; they settle the questions you marked needs-human before):
 {{decisions}}
 

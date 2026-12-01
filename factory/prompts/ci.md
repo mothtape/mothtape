@@ -3,6 +3,9 @@ A required CI check failed on pull request #{{number}} ({{title}}) at commit {{s
 Failed jobs and log excerpts (copied from the job logs, not summarised):
 {{jobs}}
 
+The ticket (the source of truth for what was asked, including what must NOT change):
+{{ticket}}
+
 Decisions from the maintainer (authoritative):
 {{decisions}}
 
