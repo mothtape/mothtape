@@ -1,0 +1,449 @@
+/* ---------- page head ---------- */
+.page {
+  padding-top: clamp(32px, 6vh, 72px);
+  padding-bottom: clamp(64px, 9vw, 112px);
+}
+.kicker {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.kicker span + span::before {
+  content: "·";
+  padding: 0 8px;
+  color: var(--hair-2);
+}
+.title {
+  margin-top: 12px;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: clamp(40px, 4.2vw, 64px);
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.intro {
+  margin-top: 16px;
+  max-width: 640px;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.status {
+  margin-top: 40px;
+  font-size: 15.5px;
+  color: var(--ink-2);
+}
+.status.links {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+  color: var(--ink);
+}
+
+/* ---------- layout ---------- */
+.layout {
+  margin-top: clamp(32px, 5vh, 56px);
+  display: grid;
+  grid-template-columns: minmax(0, 380px) minmax(0, 1fr);
+  gap: 48px;
+  align-items: start;
+}
+.brief {
+  position: sticky;
+  top: 24px;
+  display: grid;
+  gap: 16px;
+}
+
+/* ---------- ticket and rules ---------- */
+.card {
+  border: 1px solid var(--hair);
+  border-radius: 2px;
+  background: var(--ground-2);
+  padding: 18px 20px 20px;
+}
+.cardK {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.body {
+  margin-top: 10px;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.sublabel {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.criteria,
+.rules {
+  list-style: none;
+  margin-top: 8px;
+  display: grid;
+  gap: 10px;
+}
+.criteria li,
+.rules li {
+  display: grid;
+  grid-template-columns: 2.6ch 1fr;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.rules li {
+  grid-template-columns: 3.4ch 1fr;
+}
+.criteria li > span:first-child,
+.rules li > code {
+  color: var(--ink-3);
+  font-size: 12.5px;
+  line-height: 21px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- the board ---------- */
+.board {
+  min-width: 0;
+}
+.boardHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--hair);
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.boardHead h2 {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.files {
+  margin-top: 16px;
+  display: grid;
+  gap: 16px;
+}
+.file {
+  border: 1px solid var(--hair-2);
+  border-radius: 2px;
+  background: var(--ground-2);
+  overflow: hidden;
+}
+.path {
+  padding: 0 14px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--hair);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.scroll {
+  overflow-x: auto;
+  padding: 8px 0;
+}
+.lines {
+  list-style: none;
+  min-width: max-content;
+}
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 44px 44px 18px minmax(0, 1fr);
+  width: 100%;
+  min-height: 24px;
+  padding-right: 20px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 24px;
+  text-align: left;
+  color: var(--ink-2);
+  white-space: pre;
+}
+.no {
+  padding-right: 12px;
+  text-align: right;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.mk {
+  color: var(--ink-3);
+  user-select: none;
+}
+.add {
+  background: rgba(24, 24, 26, 0.028);
+  color: var(--ink);
+}
+.del {
+  color: var(--ink-3);
+}
+.hunk {
+  background: rgba(24, 24, 26, 0.04);
+  color: var(--ink-3);
+}
+button.row {
+  cursor: pointer;
+  transition: background 0.15s;
+}
+button.row:hover {
+  background: rgba(24, 24, 26, 0.06);
+}
+button.row:focus-visible {
+  outline: 1px solid var(--ink);
+  outline-offset: -1px;
+  border-radius: 0;
+}
+.picked,
+button.picked:hover {
+  background: rgba(24, 24, 26, 0.07);
+  box-shadow:
+    inset 0 1px 0 rgba(24, 24, 26, 0.55),
+    inset 0 -1px 0 rgba(24, 24, 26, 0.55),
+    inset 3px 0 0 var(--ink);
+  color: var(--ink);
+}
+/* the moth, taped: the answer line after a solve */
+.taped {
+  background: rgba(24, 24, 26, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(24, 24, 26, 0.45),
+    inset 0 -1px 0 rgba(24, 24, 26, 0.45);
+  color: var(--ink);
+}
+.pin {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--ground);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+/* ---------- the guess bar ---------- */
+.bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin-top: 16px;
+  padding: 14px 0 16px;
+  border-top: 1px solid var(--hair);
+  background: var(--ground);
+}
+.prompt {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.prompt b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.controls {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.type {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--hair-2);
+  border-radius: 999px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+  transition:
+    background 0.2s,
+    color 0.2s,
+    border-color 0.2s;
+}
+.type:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.type[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--ground);
+}
+.end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.rings {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rings i {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--ink-2);
+  border-radius: 50%;
+}
+.rings i.x::after {
+  content: "";
+  position: absolute;
+  left: -3px;
+  right: -3px;
+  top: 3.5px;
+  height: 1px;
+  background: var(--ink-2);
+  transform: rotate(-30deg);
+}
+.rings i.f {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.tape {
+  height: 40px;
+  font-size: 14.5px;
+}
+.tape:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.tape:disabled:hover {
+  background: var(--ink);
+}
+.fieldset:disabled .type {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.fieldset:disabled .type:hover {
+  border-color: var(--hair-2);
+  color: var(--ink-2);
+}
+
+/* ---------- feedback and reveal ---------- */
+.feedback {
+  margin-top: 4px;
+  min-height: 24px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.note::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 1px;
+  background: var(--ink);
+}
+.reveal {
+  margin-top: 12px;
+  border: 1px solid rgba(24, 24, 26, 0.45);
+  border-radius: 2px;
+  background: var(--ground-2);
+}
+.revealHead {
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--hair);
+}
+.revealTitle {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 30px;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+}
+.revealWhere {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.revealWhere code {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.revealBody {
+  padding: 14px 20px 18px;
+}
+.explanation {
+  font-size: 15.5px;
+  line-height: 1.6;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.fixLabel {
+  margin-top: 16px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+@media (max-width: 1100px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+  .brief {
+    position: static;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+@media (max-width: 760px) {
+  .brief {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .row {
+    grid-template-columns: 34px 34px 14px minmax(0, 1fr);
+    font-size: 12px;
+  }
+  .no {
+    padding-right: 8px;
+  }
+  .end {
+    margin-left: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .revealTitle {
+    font-size: 26px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button.row,
+  .type {
+    transition: none;
+  }
+}
