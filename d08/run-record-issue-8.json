@@ -1,0 +1,142 @@
+{
+  "issue": 8,
+  "branch": "agent/8-let-agents-play-mcp-endpoint",
+  "startedAt": "2026-12-01T17:23:41.616Z",
+  "standards": [
+    "Guess API responses must include triesLeft",
+    "Treat future puzzles as nonexistent",
+    "Use the server today helper for game dates",
+    "Use a signed httpOnly SameSite=Lax mt_tries_ cookie for per-puzzle miss tracking",
+    "Reveal solutions only after a solve or authorized reveal",
+    "Test limits by calling routes past their boundary",
+    "Enforce game limits in route handlers",
+    "Invalid mt_tries_ cookie signatures must be treated as absent",
+    "Restrict answer JSON imports to server and scripts",
+    "Validate route bodies and query strings with zod",
+    "Return structured 400 or 404 errors for invalid input",
+    "Require MOTHTAPE_SECRET in production for signing tries cookies",
+    "Cover changed behavior with tests including an edge or failure case",
+    "Mark server modules as server-only"
+  ],
+  "criteria": [
+    {
+      "criterion": "`/api/mcp` serves MCP over Streamable HTTP with tools `get_today_puzzle`, `submit_guess`, `search_archive`",
+      "evidence": "New stateless JSON-RPC 2.0 transport: src/app/api/mcp/route.ts, src/core/mcp.ts and src/server/mcp.ts. It handles initialize (protocol 2025-06-18), notifications/initialized (202), ping, tools/list and tools/call. GET answers 405. Batches, bad JSON and non-JSON-RPC bodies get 400. It checks the MCP-Protocol-Version header and the Origin header. Tests in tests/api/mcp.test.ts › \"POST /api/mcp: the JSON-RPC transport\": \"initializes with protocol 2025-06-18…\", \"lists exactly the three tools…\", \"accepts notifications/initialized…202\", \"answers GET with 405\", \"refuses a batch with 400 and judges nothing in it\", \"answers an unknown tool, including inherited property names, with -32602\" (also covers \"constructor\" and \"__proto__\"), \"refuses an unsupported MCP-Protocol-Version header…\", \"refuses a browser page from another origin…\". `npm run build` lists /api/mcp as ƒ (dynamic).",
+      "met": true
+    },
+    {
+      "criterion": "`submit_guess` validates input exactly like `POST /api/guess` and returns the same verdicts",
+      "evidence": "The body of POST /api/guess moved, unchanged, into src/server/guess.ts `playGuess()`. Both the route and the MCP tool call it, so they run the same zod validation, tries check, judging and reveal. tests/api/guess.test.ts and tests/api/tries.test.ts still pass untouched. Parity tests in mcp.test.ts: \"submit_guess rejects a malformed guess exactly like POST /api/guess\" deep-equals the MCP structuredContent against the HTTP body for 5 bad inputs. \"submit_guess returns the same verdicts as POST /api/guess\" does the same for a hit, a miss, the right line with the wrong type, invalid_line and an unknown id. The tries are enforced past the limit over MCP: \"counts down triesLeft\", \"refuses a fourth guess, even the right answer\", \"shares one budget with POST /api/guess, both ways\", \"does not spend a try on a line outside the diff\", \"treats a tampered cookie as no cookie\", \"refuses to judge in production without MOTHTAPE_SECRET\" (500 server_misconfigured).",
+      "met": true
+    },
+    {
+      "criterion": "No tool returns an answer, explanation or Qodo review for an unsolved puzzle",
+      "evidence": "mcp.test.ts › \"no tool or method returns the answer, explanation or review for an unsolved puzzle\". It checks a miss, the right line with the wrong type, invalid_line, invalid_body, no_tries_left with the correct guess, get_today_puzzle, search_archive, tools/list and initialize. None contains answer.explanation, answer.fix, \"reveal\", \"explanation\", \"fix\", acceptanceIndex or qodo. A control test, \"the spoiler check does see a solved answer, so it can fail\", shows the check catches a real reveal.",
+      "met": true
+    },
+    {
+      "criterion": "A future puzzle id behaves like an unknown id in every tool",
+      "evidence": "mcp.test.ts › \"treats a future puzzle exactly like an unknown id in every tool\" runs with MOTHTAPE_TODAY=2026-11-30. submit_guess on 001 deep-equals submit_guess on 999 (not_found, no cookie set). search_archive returns [] both for 'rate limit' and with no query. get_today_puzzle returns no_puzzle_today. The future title appears in no response. Every tool goes through today(), publicPuzzle, dailyPuzzle and searchArchive in src/server/puzzles.ts.",
+      "met": true
+    },
+    {
+      "criterion": "Tests call each tool once with valid input and once with invalid input",
+      "evidence": "mcp.test.ts › \"tools: one valid and one invalid call each\". get_today_puzzle: valid {} and no arguments; invalid {foo:1} gives invalid_arguments. submit_guess: valid is the solving guess with a reveal and an HttpOnly SameSite=Lax cookie; 5 invalid bodies give invalid_body. search_archive: {query:'rate limit'} matches GET /api/puzzles, plus a language filter; invalid are {query:123}, {q:'rate'} and a 201-char query. Verification: `npm run check` passed (index, typecheck, lint, 74/74 vitest, verify:puzzles), and `npm run build` succeeded.",
+      "met": true
+    }
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "checks": "pass",
+      "findings": [
+        {
+          "id": "72a098c4-10da-4089-894b-154bda680383",
+          "title": "Invalid client replies pass as valid",
+          "severity": "medium",
+          "kind": "bug",
+          "file": "src/core/mcp.ts",
+          "line": 55,
+          "status": "open"
+        }
+      ],
+      "gate": "fix",
+      "triage": [
+        {
+          "id": "72a098c4-10da-4089-894b-154bda680383",
+          "verdict": "valid",
+          "evidence": "Reproduced with a test before fixing. The old src/core/mcp.ts:55 counted any message with an `id` and a `result` or `error` key as a client response. `POST /api/mcp` then answered 202 instead of 400 for `{jsonrpc:\"2.0\",id:7,result:{},error:{code:-32603,message:\"both\"}}`. The new test 'answers a malformed client response with 400 invalid request, not 202' failed with 'expected 202 to be 400'. JSON-RPC 2.0 and the MCP 2025-06-18 schema say a response has exactly one of `result` (an object) or `error` (an integer `code` and a string `message`), plus a non-null id. The Streamable HTTP transport says to answer 202 only for input the server accepts and an HTTP error otherwise. AGENTS.md rule 5 says bad input gets a 400. Ticket decision 5 sends only real notifications and responses to 202."
+        }
+      ],
+      "agentCostUsd": 0.6785162
+    },
+    {
+      "round": 2,
+      "checks": "pass",
+      "findings": [
+        {
+          "id": "b7691e2d-edb6-45bf-a071-92b3d4897310",
+          "title": "Malformed replies can submit guesses",
+          "severity": "medium",
+          "kind": "bug",
+          "file": "src/core/mcp.ts",
+          "line": 62,
+          "status": "open"
+        },
+        {
+          "id": "72a098c4-10da-4089-894b-154bda680383",
+          "title": "Invalid client replies pass as valid",
+          "severity": "medium",
+          "kind": "bug",
+          "file": "src/core/mcp.ts",
+          "line": 55,
+          "status": "resolved"
+        }
+      ],
+      "gate": "fix",
+      "triage": [
+        {
+          "id": "b7691e2d-edb6-45bf-a071-92b3d4897310",
+          "verdict": "valid",
+          "evidence": "Reproduced before the fix. `Call` in src/core/mcp.ts was a non-strict z.object and `classifyMessage` tries it before `Reply`, so a message carrying both `method` and `result`/`error` was dispatched as a request. The new test sent `{jsonrpc:'2.0', id:7, method:'tools/call', params:{name:'submit_guess', arguments:HIT}, result:{}}`, got HTTP 200 and the guess was judged; the expected answer was 400. JSON-RPC 2.0 doesn't allow a message to be a call and a reply at once, and AGENTS.md rule 5 says bad input gets a 400. A notification with `result` was also getting 202 instead of being refused."
+        },
+        {
+          "id": "72a098c4-10da-4089-894b-154bda680383",
+          "verdict": "valid",
+          "evidence": "Valid, already fixed in round 1 (Qodo also marks it resolved). `Reply` in src/core/mcp.ts:41-48 is a strict union: either `result` as an object or `error` with an integer `code` and a string `message`, plus a non-null `id` and jsonrpc '2.0'. The test 'answers a malformed client response with 400 invalid request, not 202' (tests/api/mcp.test.ts:129-151) covers 14 malformed replies and passes, and so does `npm run check`."
+        }
+      ],
+      "agentCostUsd": 0.6246871999999999
+    },
+    {
+      "round": 3,
+      "checks": "pass",
+      "findings": [
+        {
+          "id": "b7691e2d-edb6-45bf-a071-92b3d4897310",
+          "title": "Malformed replies can submit guesses",
+          "severity": "medium",
+          "kind": "bug",
+          "file": "src/core/mcp.ts",
+          "line": 62,
+          "status": "resolved"
+        }
+      ],
+      "gate": "pass",
+      "triage": [
+        {
+          "id": "b7691e2d-edb6-45bf-a071-92b3d4897310",
+          "verdict": "valid",
+          "evidence": "Reproduced before the fix. `Call` in src/core/mcp.ts was a non-strict z.object and `classifyMessage` tries it before `Reply`, so a message carrying both `method` and `result`/`error` was dispatched as a request. The new test sent `{jsonrpc:'2.0', id:7, method:'tools/call', params:{name:'submit_guess', arguments:HIT}, result:{}}`, got HTTP 200 and the guess was judged; the expected answer was 400. JSON-RPC 2.0 doesn't allow a message to be a call and a reply at once, and AGENTS.md rule 5 says bad input gets a 400. A notification with `result` was also getting 202 instead of being refused."
+        }
+      ],
+      "agentCostUsd": 0
+    }
+  ],
+  "costUsd": 5.5753562,
+  "runUrl": "a local run",
+  "plan": "- 1. Refactor with no change in behaviour. Move src/app/api/guess/route.ts:8-50 into src/server/guess.ts as `playGuess(request, body: unknown) => { status, body, setCookie? }`, keeping the exact check order: triesSecret, then Guess.safeParse with the same issue format (route.ts:20), then publicPuzzle, then readTries/triesLeft (403 no_tries_left), then judgeGuess (invalid_line does not spend a try), then recordGuess/triesSetCookie, then the reveal only when solved. Make the route a thin wrapper. Proof: tests/api/guess.test.ts and tests/api/tries.test.ts pass unchanged.\n- 2. Move the archive result shape (src/app/api/puzzles/route.ts:9-17) into a server helper `searchArchive({ query, language })` and add zod `SearchArgs = z.object({ query: z.string().max(200).optional(), language: z.string().max(40).optional() }).strict()` for the MCP tool.\n- 3. Create src/core/mcp.ts (pure): zod schemas for a JSON-RPC request (id is a string or number, method, optional params object) and a notification (no id), the error-code constants, PROTOCOL_VERSION '2025-06-18', and initializeResult() returning { protocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'mothtape', version } }. Being stateless, it sends no Mcp-Session-Id.\n- 4. Create src/server/mcp.ts (server-only), one entry per tool with a zod args schema. get_today_puzzle (strict {}) calls dailyPuzzle() and returns { puzzle } or isError { error: 'no_puzzle_today' }. submit_guess uses the Guess schema, calls playGuess and returns structuredContent equal to the HTTP body, with isError when the status is not 200, and passes setCookie up. search_archive uses SearchArgs and calls searchArchive. Each result carries `content: [{ type: 'text', text: JSON.stringify(x) }]` plus `structuredContent: x`, and tools/list uses inputSchema from z.toJSONSchema.\n- 5. Create src/app/api/mcp/route.ts and export only POST, so Next answers GET with 405. Bad JSON gets 400 with -32700. An array gets 400 with -32600 (no batching). A JSON-RPC notification or response, including notifications/initialized, gets 202 with an empty body. initialize, tools/list and tools/call get 200 with a JSON-RPC result. An unknown method gets -32601; an unknown tool name or non-object arguments get -32602. If submit_guess has no secret in production, answer 500 server_misconfigured, the same as /api/guess. Wrap dispatch so garbage input never throws a 500. Add Set-Cookie from submit_guess to the HTTP response. Suggested: if an MCP-Protocol-Version header is present but unsupported, answer 400; if it is absent, accept the request.\n- 6. tests/api/mcp.test.ts with an rpc(method, params, cookie?) helper copied from tests/api/tries.test.ts:13-33. Protocol: initialize returns protocolVersion 2025-06-18 and a tools capability; notifications/initialized returns 202 with an empty body; tools/list lists exactly the 3 tools with inputSchema; GET returns 405; bad JSON returns 400 (not 500); a batch array returns 400 and nothing is judged (the edge case); unknown method returns -32601; unknown tool returns -32602.\n- 7. Same file, AC5, one valid and one invalid call per tool. get_today_puzzle({}) returns puzzle 001 with a diff, and {foo:1} is an error. submit_guess with the correct guess is solved and reveals; each bad body from tests/api/guess.test.ts:56 returns invalid_body with the same issues /api/guess produces (a parity test against POST /api/guess). search_archive({query:'rate limit'}) contains 001, and {query:123} is an error.\n- 8. Same file, AC2 and house rule 1, calls past the limit through MCP while carrying the cookie. Three misses give triesLeft 2, 1, 0. A fourth call, even the correct answer, returns no_tries_left with no verdict and no reveal. A cookie used up through /api/guess also blocks MCP (shared budget). A line outside the diff does not spend a try and sets no cookie. With NODE_ENV=production and no MOTHTAPE_SECRET, submit_guess refuses.\n- 9. Same file, AC3 and AC4. For every unsolved response (a miss, the right line with the wrong type, no_tries_left, get_today_puzzle, search_archive), JSON.stringify must not contain 'explanation', 'fix' or 'req.userId'. With MOTHTAPE_TODAY=2026-11-30: submit_guess on 001 deep-equals submit_guess on 999 and sets no cookie; search_archive('rate limit') returns []; get_today_puzzle returns no_puzzle_today.\n- 10. Verify with `npm run check` (index, typecheck, lint, vitest, verify:puzzles) and `npm run build`. If allowed, run a manual smoke test against `npm run dev` with curl -c/-b: initialize, then tools/list, then tools/call. Leave e2e to CI, since a factory worktree cannot run it locally. The PR description includes the ticket link, the ACs, the rule-5 mapping and the cookie limitation for MCP clients.",
+  "outcome": "pr-opened",
+  "finishedAt": "2026-12-01T18:09:06.200Z",
+  "pr": "https://github.com/mothtape/mothtape/pull/14"
+}

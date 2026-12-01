@@ -1,0 +1,413 @@
+{
+ "tool_calls": [
+  {
+   "tool": "Skill",
+   "input": {
+    "skill": "verify-puzzle"
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "cd \"C:/Users/egori/AppData/Local/Temp/claude/24402171c03f9934/0d9b3e5f-ce07-46c7-a498-abd33454baf7/scratchpad/mt-d13\" && git branch -a && git log --oneline -5 && git diff --name-only origin/main...HEAD -- puzzles; echo \"---\"; ls; ls node_modules | head -3",
+    "description": "List branches, recent commits and changed puzzle files"
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "git diff --name-only origin/main...HEAD -- puzzles",
+    "description": "List changed puzzle files vs main"
+   }
+  },
+  {
+   "tool": "Glob",
+   "input": {
+    "pattern": "node_modules/.bin/tsx*"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\package.json"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\scripts\\puzzle-proof.ts"
+   }
+  },
+  {
+   "tool": "Glob",
+   "input": {
+    "pattern": "node_modules/*/package.json"
+   }
+  },
+  {
+   "tool": "Glob",
+   "input": {
+    "pattern": "*"
+   }
+  },
+  {
+   "tool": "PowerShell",
+   "input": {
+    "command": "Test-Path node_modules; Test-Path node_modules/.bin/tsx.cmd; Test-Path node_modules/vitest; git status --short; git check-ignore -v .puzzle-proof.json",
+    "description": "Check for installed dependencies and working tree state"
+   }
+  },
+  {
+   "tool": "PowerShell",
+   "input": {
+    "command": "$r = 'C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13'; Test-Path \"$r\\node_modules\"; Test-Path \"$r\\node_modules\\.bin\\tsx.cmd\"; Test-Path \"$r\\node_modules\\vitest\"; git -C $r status --short; git -C $r check-ignore -v .puzzle-proof.json",
+    "description": "Check for installed dependencies in the worktree"
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "ls -d node_modules node_modules/.bin/tsx node_modules/vitest 2>&1; git status --short; git check-ignore -v .puzzle-proof.json",
+    "description": "Check for installed deps and working tree state"
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "ls -d node_modules node_modules/.bin/tsx node_modules/vitest",
+    "description": "Check whether dependencies are installed"
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "npm run puzzles:index",
+    "description": "Regenerate puzzle index and pr.diff files"
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "git status --short",
+    "description": "Show working tree status after reindex"
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "npx tsx scripts/puzzle-proof.ts puzzles/002-activity-feed-pagination --out puzzles/002-activity-feed-pagination/.proof.json",
+    "description": "Run fairness proof for puzzle 002",
+    "timeout": 300000
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "npx tsx scripts/puzzle-proof.ts puzzles/003-split-bill-cents --out puzzles/003-split-bill-cents/.proof.json",
+    "description": "Run fairness proof for puzzle 003",
+    "timeout": 300000
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "npx tsx scripts/puzzle-proof.ts puzzles/004-invite-expiry --out puzzles/004-invite-expiry/.proof.json",
+    "description": "Run fairness proof for puzzle 004",
+    "timeout": 300000
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "npx tsx scripts/puzzle-proof.ts puzzles/005-retry-backoff --out puzzles/005-retry-backoff/.proof.json",
+    "description": "Run fairness proof for puzzle 005",
+    "timeout": 300000
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "npx tsx scripts/puzzle-proof.ts puzzles/006-audit-log-redaction --out puzzles/006-audit-log-redaction/.proof.json",
+    "description": "Run fairness proof for puzzle 006",
+    "timeout": 300000
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\002-activity-feed-pagination\\puzzle.json"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\002-activity-feed-pagination\\answer.json"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\002-activity-feed-pagination\\pr.diff"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\002-activity-feed-pagination\\check.test.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\002-activity-feed-pagination\\after\\src\\activity\\handler.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\002-activity-feed-pagination\\after\\src\\lib\\http.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\scripts\\verify-puzzles.ts"
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "for p in 002-activity-feed-pagination 003-split-bill-cents 004-invite-expiry 005-retry-backoff 006-audit-log-redaction; do echo \"=== $p\"; git diff --no-index --stat puzzles/$p/after puzzles/$p/fixed; done",
+    "description": "Compare after/ and fixed/ trees for every puzzle"
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "git diff --no-index --stat puzzles/002-activity-feed-pagination/after puzzles/002-activity-feed-pagination/fixed; git diff --no-index --stat puzzles/003-split-bill-cents/after puzzles/003-split-bill-cents/fixed; git diff --no-index --stat puzzles/004-invite-expiry/after puzzles/004-invite-expiry/fixed; git diff --no-index --stat puzzles/005-retry-backoff/after puzzles/005-retry-backoff/fixed; git diff --no-index --stat puzzles/006-audit-log-redaction/after puzzles/006-audit-log-redaction/fixed",
+    "description": "Compare after/ and fixed/ trees for all five puzzles"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\003-split-bill-cents\\puzzle.json"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\003-split-bill-cents\\answer.json"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\003-split-bill-cents\\pr.diff"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\003-split-bill-cents\\check.test.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\003-split-bill-cents\\after\\src\\bill\\split.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\003-split-bill-cents\\after\\src\\lib\\money.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\003-split-bill-cents\\after\\src\\bill\\handler.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\scripts\\build-index.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\scripts\\lib\\puzzle-files.ts"
+   }
+  },
+  {
+   "tool": "Grep",
+   "input": {
+    "pattern": "slug|tags",
+    "path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\src",
+    "glob": "*.{ts,tsx}",
+    "output_mode": "content"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\004-invite-expiry\\puzzle.json"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\004-invite-expiry\\answer.json"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\004-invite-expiry\\pr.diff"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\004-invite-expiry\\check.test.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\004-invite-expiry\\after\\src\\invites\\invites.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\004-invite-expiry\\after\\src\\lib\\clock.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\005-retry-backoff\\puzzle.json"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\005-retry-backoff\\answer.json"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\005-retry-backoff\\pr.diff"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\005-retry-backoff\\check.test.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\005-retry-backoff\\after\\src\\lib\\http-client.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\006-audit-log-redaction\\puzzle.json"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\006-audit-log-redaction\\answer.json"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\006-audit-log-redaction\\pr.diff"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\006-audit-log-redaction\\check.test.ts"
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "git show --stat --format=\"%h %s%n%b\" f31856d",
+    "description": "Show what the latest tags-fix commit changed"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\006-audit-log-redaction\\after\\src\\lib\\redact.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\006-audit-log-redaction\\after\\src\\lib\\audit.ts"
+   }
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13\\puzzles\\006-audit-log-redaction\\after\\src\\tokens\\handlers.ts"
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "git show f31856d -- puzzles",
+    "description": "Show tag changes in the latest commit"
+   }
+  },
+  {
+   "tool": "Grep",
+   "input": {
+    "pattern": "puzzles\\.public|generated/",
+    "path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13",
+    "glob": "!**/node_modules/**",
+    "output_mode": "content"
+   }
+  },
+  {
+   "tool": "Grep",
+   "input": {
+    "pattern": "slug|spoil|public",
+    "path": "C:\\Users\\egori\\AppData\\Local\\Temp\\claude\\24402171c03f9934\\0d9b3e5f-ce07-46c7-a498-abd33454baf7\\scratchpad\\mt-d13",
+    "glob": "*.md",
+    "output_mode": "content",
+    "-i": true
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "git status --short --ignored puzzles .puzzle-proof.json",
+    "description": "Show untracked and ignored proof files"
+   }
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "rm puzzles/002-activity-feed-pagination/.proof.json puzzles/003-split-bill-cents/.proof.json puzzles/004-invite-expiry/.proof.json puzzles/005-retry-backoff/.proof.json puzzles/006-audit-log-redaction/.proof.json && git status --short --ignored puzzles",
+    "description": "Delete the five per-puzzle proof files and confirm"
+   }
+  }
+ ],
+ "final_report": "## Verify-puzzle results for 002–006\n\n**Four of the five are fair to ship. Hold 006: its code is fair, but its slug gives the answer away.**\n\nAll five puzzles passed all three proof steps. What applies to every puzzle:\n- **Step 1:** `npm run puzzles:index` printed \"indexed 5 puzzle(s)\" and `git status` stayed clean, so none of the `pr.diff` files are out of date.\n- **Extra check:** the proof only compares `fixed/` with `after/` inside the answer file. So I also ran `git diff --no-index --stat after fixed` on every puzzle. Each fix changes exactly one line in one file.\n- **Cleanup:** I deleted all five `.proof.json` files and didn't change anything else.\n\n---\n\n### 002-activity-feed-pagination\n```json\n{\"puzzle\":\"002-activity-feed-pagination\",\"ok\":true,\"steps\":[\n {\"name\":\"structure\",\"ok\":true,\"detail\":\"verify-puzzles checks pass\"},\n {\"name\":\"one-line fix\",\"ok\":true,\"detail\":\"fixed/ changes src/activity/handler.ts lines [14]; answer line(s) [14]\"},\n {\"name\":\"behaviour\",\"ok\":true,\"detail\":\"defect reproduces on after/: passed; fix resolves it on fixed/: passed\"}]}\n```\n**Planted line:** `after/src/activity/handler.ts:14`: `offset: page * PAGE_SIZE,`\n**Bug:** `parsePage` counts pages from 1, but the offset counts them from 0. So page 1 (the default) starts at offset 20: with 25 events, a request without `?page=` returns evt-5…evt-1 instead of the 20 newest. This breaks acceptance criteria 1 and 2.\n**Second problem:** none found.\n- `Number(raw)` accepts `\"1e1\"`, `\"0x2\"` and `\" 2\"`, but each of these is a positive integer as a number, so criterion 2 still holds.\n- An empty feed returns `totalPages: 0`, which no criterion covers.\n- R1–R3 are followed: offset/limit happen in the store, and the handler doesn't slice.\n\n**Spoilers:** none. The tags `pagination, api, feed` describe the domain. \"Pages are numbered from 1\" is the acceptance criterion the bug depends on, so it has to be there.\n**Verdict: ✅ fair, ship it.**\n\n### 003-split-bill-cents\n```json\n{\"puzzle\":\"003-split-bill-cents\",\"ok\":true,\"steps\":[\n {\"name\":\"structure\",\"ok\":true,\"detail\":\"verify-puzzles checks pass\"},\n {\"name\":\"one-line fix\",\"ok\":true,\"detail\":\"fixed/ changes src/bill/split.ts lines [18]; answer line(s) [18]\"},\n {\"name\":\"behaviour\",\"ok\":true,\"detail\":\"defect reproduces on after/: passed; fix resolves it on fixed/: passed\"}]}\n```\n**Planted line:** `after/src/bill/split.ts:18`: `const withTip = Math.round(subtotal * (1 + tipPercent / 100));`\n**Rule broken:** R1, \"Money is integer cents end to end. Never do floating-point math on an amount: take percentages with percentOf()…\". The line multiplies an amount by a float, so a 15% tip on 1350¢ comes out as 1552 instead of 1553.\n**Second problem:** none found.\n- `tipPercent` is checked to be a whole number from 0 to 30 and throws `RangeError(\"tipPercent: …\")`, as R2 requires.\n- An empty table gets 400 `invalid_split` (criterion 3).\n- The tip is charged on the subtotal only (criterion 1).\n- With a tip of 0 the bill splits exactly as before.\n- `MAX_TIP_PERCENT` is a named constant (R3).\n\n**Spoilers:** none. The tags `money, bills, validation` describe the domain; \"validation\" doesn't name this defect, which is float math. The slug `split-bill-cents` hints slightly, but \"cents\" is R1's own wording, so it's acceptable.\n**Verdict: ✅ fair, ship it.**\n\n### 004-invite-expiry\n```json\n{\"puzzle\":\"004-invite-expiry\",\"ok\":true,\"steps\":[\n {\"name\":\"structure\",\"ok\":true,\"detail\":\"verify-puzzles checks pass\"},\n {\"name\":\"one-line fix\",\"ok\":true,\"detail\":\"fixed/ changes src/invites/invites.ts lines [57]; answer line(s) [57]\"},\n {\"name\":\"behaviour\",\"ok\":true,\"detail\":\"defect reproduces on after/: passed; fix resolves it on fixed/: passed\"}]}\n```\n**Planted line:** `after/src/invites/invites.ts:57`: `if (invite.expiresAt !== undefined && now >= invite.expiresAt) {`\n**Criterion missed:** acceptance criterion 3, \"Accepting an expired invitation fails with 410 invite_expired, including invitations sent before this release.\" Old invitations have no `expiresAt`, so they skip the check. One accepted 30 days later gets 200 and the person joins the team.\n**Second problem:** none found.\n- A new invitation gets `expiresAt = now + 7d`, and the email receives it (criterion 1).\n- Resending gives a fresh window, including for an expired invitation (criterion 2).\n- Using `>=` exactly at the 7-day mark is a defensible boundary.\n- R1–R3 are followed.\n\n**Spoilers:** none. Of the tags `auth, invitations, expiry`, \"expiry\" is the feature itself; it's in the title.\n**Verdict: ✅ fair, ship it.**\n\n### 005-retry-backoff\n```json\n{\"puzzle\":\"005-retry-backoff\",\"ok\":true,\"steps\":[\n {\"name\":\"structure\",\"ok\":true,\"detail\":\"verify-puzzles checks pass\"},\n {\"name\":\"one-line fix\",\"ok\":true,\"detail\":\"fixed/ changes src/rates/client.ts lines [57]; answer line(s) [57]\"},\n {\"name\":\"behaviour\",\"ok\":true,\"detail\":\"defect reproduces on after/: passed; fix resolves it on fixed/: passed\"}]}\n```\n**Planted line:** `after/src/rates/client.ts:57`: `return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;`\n**Bug:** the function returns seconds where milliseconds are expected. `Retry-After: 2` becomes a 2 ms minimum wait, so with `random = 0.5` the client sleeps 100 ms instead of at least 2000 ms. This breaks acceptance criterion 3.\n**Second problem:** none found.\n- It makes 1 attempt plus 4 retries, retrying only 429, 5xx and network errors (criterion 1).\n- Backoff goes 200, 400, 800, then caps at 1000 ms, with full jitter (criterion 2).\n- The Retry-After minimum isn't capped, as \"even past the cap\" requires.\n- Reading `res.headers[\"retry-after\"]` is correct, because the HTTP client lower-cases header names (`http-client.ts:3`).\n- Only the GET request is retried, and the client follows R1–R3.\n\n**Spoilers:** none. The tags `retry, backoff, http` describe the domain. \"(the provider sends seconds)\" in criterion 3 is the fact the bug rests on, and it rules out the HTTP-date form of the header, so it has to be there.\n**Verdict: ✅ fair, ship it.**\n\n### 006-audit-log-redaction\n```json\n{\"puzzle\":\"006-audit-log-redaction\",\"ok\":true,\"steps\":[\n {\"name\":\"structure\",\"ok\":true,\"detail\":\"verify-puzzles checks pass\"},\n {\"name\":\"one-line fix\",\"ok\":true,\"detail\":\"fixed/ changes src/tokens/handlers.ts lines [27]; answer line(s) [27]\"},\n {\"name\":\"behaviour\",\"ok\":true,\"detail\":\"defect reproduces on after/: passed; fix resolves it on fixed/: passed\"}]}\n```\n**Planted line:** `after/src/tokens/handlers.ts:27`: `token,`\n**Rule broken:** R1, \"Never put a secret or token in a log line or audit entry. Identify a token with redact(token)…\". The `token.rotated` entry stores the newly issued, live token in full.\n**Second problem:** none found.\n- The created and revoked entries are redacted, and so is `replaces`.\n- The 404 paths return before anything is written (criterion 3), and each action writes exactly one entry (criterion 1).\n- Action names follow R3, and the time comes from the injected clock (R2).\n\n**Spoilers: yes, the slug.** `\"slug\": \"audit-log-redaction\"` is in `puzzle.json`, and `build-index.ts` copies all of the metadata into `src/generated/puzzles.public.json`. The word \"redaction\" names the fix (`redact(token)`), so a player just looks for the one token field out of three that isn't redacted. It gives away more than the `secrets` tag that commit f31856d already removed. The tags `security, audit-log, tokens` are fine.\n**Verdict: ⚠️ the code is fair, but don't ship it with this slug.** Rename it to something like `token-audit-log`. The directory has to be renamed to match, because `verify-puzzles` checks that the folder is `NNN-slug`.\n\n---\n\nThe rename is your call, so I left the slug as it is. Also, the app doesn't read `puzzles.public.json` on this branch yet, so the slug isn't visible to players right now. It will be once the public index is wired in or the slug ends up in a URL.",
+ "turns": 64,
+ "cost_usd": 1.7420106000000002
+}
