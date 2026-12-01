@@ -180,11 +180,12 @@ export function handleMcpMessage(request: Request, raw: unknown): McpReply {
 
 /**
  * Whether a request may reach the MCP endpoint. The transport requires servers to check Origin
- * against DNS rebinding: a browser page from another origin is refused; clients that send no
- * Origin (agents, CLIs) are not browsers and pass.
+ * against DNS rebinding, and the check is: no browser at all. Browsers send Origin on every POST,
+ * and a rebound page is same-origin to the browser: its Origin, its Host and (on Vercel) the
+ * request URL all name the attacker's host, so comparing Origin with the request's own host cannot
+ * tell it from a real same-origin page. No Mothtape page calls this endpoint, so any Origin is
+ * refused. Clients that send none (agents, CLIs) are not browsers and pass.
  */
 export function allowedOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  if (origin === null) return true;
-  return URL.canParse(origin) && new URL(origin).host === new URL(request.url).host;
+  return request.headers.get("origin") === null;
 }

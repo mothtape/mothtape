@@ -20,9 +20,9 @@ type ToolResult = {
 
 let nextId = 1;
 
-function send(body: string, headers: Record<string, string> = {}) {
+function send(body: string, headers: Record<string, string> = {}, url = "http://test/api/mcp") {
   return POST(
-    new Request("http://test/api/mcp", {
+    new Request(url, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
       body,
@@ -35,9 +35,9 @@ function cookieHeader(cookie?: string): Record<string, string> {
 }
 
 /** One JSON-RPC request, the way an MCP client sends it. */
-function rpc(method: string, params?: unknown, opts: { cookie?: string; headers?: Record<string, string> } = {}) {
+function rpc(method: string, params?: unknown, opts: { cookie?: string; headers?: Record<string, string>; url?: string } = {}) {
   const message = { jsonrpc: "2.0", id: nextId++, method, ...(params === undefined ? {} : { params }) };
-  return send(JSON.stringify(message), { ...cookieHeader(opts.cookie), ...opts.headers });
+  return send(JSON.stringify(message), { ...cookieHeader(opts.cookie), ...opts.headers }, opts.url);
 }
 
 /** Calls a tool and checks the envelope every tool result shares: the text block is the structured content. */
@@ -268,13 +268,37 @@ describe("POST /api/mcp: the JSON-RPC transport", () => {
     expect(note.status).toBe(400);
   });
 
-  it("refuses a browser page from another origin with 403, and lets the same origin through", async () => {
+  it("refuses a browser page from another origin with 403", async () => {
     for (const origin of ["https://evil.example", "null", "http://test.evil.example"]) {
       const res = await rpc("tools/list", undefined, { headers: { origin } });
       expect(res.status).toBe(403);
     }
-    const same = await rpc("tools/list", undefined, { headers: { origin: "http://test" } });
-    expect(same.status).toBe(200);
+  });
+
+  it("refuses a DNS-rebound page, whose Origin matches the host it asked for, and judges nothing", async () => {
+    // After rebinding, attacker.example resolves to this server: the browser sends Origin and Host
+    // http://attacker.example, and the request URL carries that host too (Next builds it from Host on
+    // Vercel). A page on the server's own origin looks exactly the same, so it is refused as well.
+    for (const host of ["attacker.example", "attacker.example:3000", "test"]) {
+      const opts = { headers: { origin: `http://${host}` }, url: `http://${host}/api/mcp` };
+      const list = await rpc("tools/list", undefined, opts);
+      expect(list.status, host).toBe(403);
+      expect((await list.json()).error.code).toBe(-32600);
+
+      const guess = await rpc("tools/call", { name: "submit_guess", arguments: HIT }, opts);
+      expect(guess.status, host).toBe(403);
+      const json = await guess.json();
+      expect(json.result).toBeUndefined();
+      expect(JSON.stringify(json)).not.toContain(answerFor("001").fix);
+      expect(guess.headers.get("set-cookie")).toBeNull();
+    }
+  });
+
+  it("serves clients that send no Origin, as agents and CLIs do, on any host", async () => {
+    for (const url of ["http://test/api/mcp", "https://mothtape.example/api/mcp"]) {
+      const res = await rpc("tools/list", undefined, { url });
+      expect(res.status, url).toBe(200);
+    }
   });
 });
 

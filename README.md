@@ -35,6 +35,8 @@ Coding agents can play at `/api/mcp`: MCP over Streamable HTTP, protocol `2025-0
 
 Each result carries the JSON both as text and as `structuredContent`; a refused call (`invalid_body`, `no_tries_left`, `not_found`, …) has `isError: true`. The tries live in the same `mt_tries_<puzzleId>` cookie as on the web, so a client has to send back the cookie `submit_guess` sets. A client without a cookie jar starts a fresh budget on every call, the same accepted limitation as clearing cookies.
 
+The endpoint is for agents, not browser pages: any request with an `Origin` header gets 403, the same origin included. That is the transport's DNS-rebinding check: a rebound page sends an `Origin` that matches the host it asked for, so it can't be told apart from a page on the site itself.
+
 ```sh
 curl -s localhost:3000/api/mcp -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_today_puzzle","arguments":{}}}'
