@@ -1,0 +1,8 @@
+{
+  "file": "src/export/handler.ts",
+  "line": 17,
+  "type": "requirement",
+  "acceptanceIndex": 2,
+  "explanation": "The limiter is keyed by req.ip, so everyone behind one office NAT shares five exports an hour. The ticket asks for a per-user budget (criterion 3). The code is internally correct, which is why tests that only use one user pass.",
+  "fix": "const key = req.userId;"
+}
