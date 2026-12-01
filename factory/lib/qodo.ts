@@ -168,18 +168,28 @@ export function prFindings(cwd: string, prUrl: string): QodoCall {
   return call(["read", "pr-review-session", "findings", "--pr-url", prUrl, "--json"], cwd);
 }
 
-export function markImplemented(cwd: string, prUrl: string, ids: string[], explanation: string): QodoCall {
-  return call(
-    ["pr-review-session", "mark-implemented", "--pr-url", prUrl, "--finding-ids", ids.join(","), "--explanation", explanation, "--json"],
-    cwd,
-  );
+export type DismissReason = "false_positive" | "intentional" | "deferred" | "rejected";
+
+/**
+ * Arguments for closing findings in Qodo. Findings are addressed by their UUIDs, which
+ * already belong to one PR review session, so these commands take no PR URL.
+ */
+export function markImplementedArgs(ids: string[], explanation: string): string[] {
+  return ["pr-review-session", "mark-implemented", "--finding-ids", ids.join(","), "--explanation", explanation.slice(0, 2000), "--json"];
 }
 
-export function dismiss(cwd: string, prUrl: string, ids: string[], explanation: string): QodoCall {
-  return call(
-    ["pr-review-session", "dismiss", "--pr-url", prUrl, "--finding-ids", ids.join(","), "--reason", "intentional", "--explanation", explanation, "--json"],
-    cwd,
-  );
+export function dismissArgs(ids: string[], reason: DismissReason, explanation: string): string[] {
+  return ["pr-review-session", "dismiss", "--finding-ids", ids.join(","), "--reason", reason, "--explanation", explanation.slice(0, 2000), "--json"];
+}
+
+/** Records in Qodo that findings were fixed in code. */
+export function markImplemented(cwd: string, ids: string[], explanation: string): QodoCall {
+  return call(markImplementedArgs(ids, explanation), cwd);
+}
+
+/** Closes findings without a code change, with the reason and the evidence shown to reviewers. */
+export function dismiss(cwd: string, ids: string[], explanation: string, reason: DismissReason = "false_positive"): QodoCall {
+  return call(dismissArgs(ids, reason, explanation), cwd);
 }
 
 /** The Qodo review standards relevant to a ticket (Get Rules). */

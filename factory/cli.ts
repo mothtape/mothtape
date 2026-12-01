@@ -676,10 +676,10 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
   };
   if (changed) {
     const ids = plan.fixed.map((f) => f.id);
-    record(ids, () => markImplemented(cwd, pr.url, ids, changes.slice(0, 900)));
+    record(ids, () => markImplemented(cwd, ids, changes.slice(0, 900)));
   }
   for (const { finding, triage: t } of plan.dismissed) {
-    record([finding.id], () => dismiss(cwd, pr.url, [finding.id], t.evidence.slice(0, 900)));
+    record([finding.id], () => dismiss(cwd, [finding.id], t.evidence.slice(0, 900)));
   }
 
   const evidenceOf = (f: Finding) => triage.find((t) => t.id === f.id)?.evidence ?? "";

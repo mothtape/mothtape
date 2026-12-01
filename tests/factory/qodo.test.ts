@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { dismiss, normalizeFindings, prFindings, reviewSessionOf, reviewStateOf, toSeverity, toStatus } from "../../factory/lib/qodo";
+import { dismiss, dismissArgs, markImplementedArgs, normalizeFindings, prFindings, reviewSessionOf, reviewStateOf, toSeverity, toStatus } from "../../factory/lib/qodo";
 
 /** A real `qodo read pr-review-session findings --json` payload (PR #1 of this repo). */
 const REAL = JSON.parse(readFileSync(resolve(import.meta.dirname, "fixtures", "pr-findings.json"), "utf8"));
@@ -23,7 +23,7 @@ describe("the Qodo CLI", () => {
       process.env.GITHUB_TOKEN = "github-secret";
       process.env.QODO_API_KEY = "qodo-key";
 
-      for (const r of [prFindings(dir, "https://github.com/o/r/pull/1"), dismiss(dir, "https://github.com/o/r/pull/1", ["a"], "why")]) {
+      for (const r of [prFindings(dir, "https://github.com/o/r/pull/1"), dismiss(dir, ["a"], "why")]) {
         expect(r.ok).toBe(true);
         expect(r.raw).toEqual({ gh: null, github: null, qodo: "qodo-key" });
       }
@@ -147,5 +147,19 @@ describe("reviewStateOf", () => {
 
   it("a failed review of an older commit does not speak for the head", () => {
     expect(reviewStateOf({ reviewedSha: "old0000", complete: false, status: "failed" }, HEAD, false).failed).toBe(false);
+  });
+});
+
+describe("closing findings in Qodo", () => {
+  it("addresses findings by id, with no PR URL flag (the CLI rejects --pr-url here)", () => {
+    const args = markImplementedArgs(["a", "b"], "fixed the lock");
+    expect(args).toEqual(["pr-review-session", "mark-implemented", "--finding-ids", "a,b", "--explanation", "fixed the lock", "--json"]);
+    expect(args).not.toContain("--pr-url");
+  });
+
+  it("dismisses with a reason the CLI accepts and caps the explanation at 2000 characters", () => {
+    const args = dismissArgs(["c"], "false_positive", "x".repeat(2500));
+    expect(args.slice(0, 6)).toEqual(["pr-review-session", "dismiss", "--finding-ids", "c", "--reason", "false_positive"]);
+    expect(args[7]).toHaveLength(2000);
   });
 });
