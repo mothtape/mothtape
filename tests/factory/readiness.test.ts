@@ -94,6 +94,29 @@ describe("assessReadiness", () => {
     expect(r.reasons.join(" ")).toMatch(/answer\.json/);
   });
 
+  it("routes a PR that changes what the required checks run to a person, however green they are", () => {
+    // A PR could otherwise make `npm run check` pass by rewriting the script, a config it reads,
+    // or the dependencies it installs, and still be called eligible.
+    for (const path of [
+      "package.json",
+      "package-lock.json",
+      ".npmrc",
+      "tsconfig.json",
+      "eslint.config.mjs",
+      "vitest.config.ts",
+      "vite.config.mts",
+      "playwright.config.ts",
+      "scripts/verify-puzzles.ts",
+      "scripts/lib/load.ts",
+    ]) {
+      const r = assessReadiness({ ...base, changedFiles: [path] }, policy);
+      expect(r.route, path).toBe("human");
+      expect(r.reasons.join(" "), path).toContain(`protected path changed: ${path}`);
+    }
+    expect(matchesProtected("src/core/scripts/run.ts", policy.protected_paths)).toBe(false);
+    expect(matchesProtected("tests/core/judge.test.ts", policy.protected_paths)).toBe(false);
+  });
+
   it("a failed check outranks a protected path: fix first, then a person", () => {
     const failed = green.map((c, i) => (i === 0 ? { ...c, conclusion: "failure" as const } : c));
     expect(assessReadiness({ ...base, checks: failed, changedFiles: ["factory/gate.yml"] }, policy).route).toBe("fix");

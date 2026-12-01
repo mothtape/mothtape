@@ -45,7 +45,7 @@ flowchart TD
 | Local gate (per round) | `npm run check` passes and no valid High or Medium finding is open | Qodo local review JSON, the agent's triage with evidence | fix and re-review; stop after a stall (same findings twice, matched by type, file and title since Qodo re-issues ids) or 3 rounds |
 | CI | both required jobs pass on the head commit | GitHub check runs produced by GitHub Actions on that exact commit; any other app's check is ignored | `fix` |
 | Qodo PR review | the latest completed review covers the head commit and leaves no open High or Medium finding | Qodo review comment, Review Resolver findings | `wait` (stale or running), `fix`, or `human` when the review was skipped or failed |
-| Protected paths | the PR does not touch `puzzles/*/answer.json`, `factory/**`, `.github/workflows/**`, `.pr_agent.toml`, `REVIEW.md` or `AGENTS.md`, and every changed file could be listed | changed files | `human`, however clean the review is |
+| Protected paths | the PR does not touch `puzzles/*/answer.json`, `factory/**`, `.github/workflows/**`, `.pr_agent.toml`, `REVIEW.md`, `AGENTS.md`, or what the required checks run (`package.json`, `package-lock.json`, `.npmrc`, `tsconfig*.json`, the eslint/vitest/vite/playwright configs, `scripts/**`), and every changed file could be listed | changed files | `human`, however clean the review is |
 | Merge | a person approves | GitHub review | — |
 
 Low findings never block and never stop a run, whatever verdict they get. They are listed in the PR body and in the readiness comment for the maintainer.
@@ -71,7 +71,7 @@ Needs `gh` (logged in), `claude` (Claude Code) and the `qodo` CLI (logged in, or
 ## Who can do what
 
 - The **coding agent** reads and edits the worktree, runs the project's checks and asks Qodo read-only questions. It deletes only through git (`git rm`, `git clean -f -- <path>`), which refuses paths outside the repository. It never receives a GitHub token, so it cannot push, open PRs, approve or merge.
-- The **token** is never on disk: CI checks out with `persist-credentials: false`, the runner passes it to each fetch and push for that one command (with git hooks off), and the agent, `npm` scripts and the runner's local git commands (all of which can run code the agent wrote) start without it.
+- The **token** is never on disk: CI checks out with `persist-credentials: false`, the runner passes it to each fetch and push for that one command, and the agent, `npm` scripts, the Qodo CLI and every local git command (`git status` included: all of them can run code or read config the agent wrote) start without it. The push names its URL itself and runs from a new, empty git directory that only borrows the object store, so the checkout's remotes, config, hooks and `.git` link are never read while the token is present; global config is skipped and only https is allowed.
 - The **runner** does everything that leaves the machine, and only after the gates.
 - The **readiness check** runs from the default branch (`pull_request_target`, never checking out the PR's code), so a pull request cannot change the rules it is judged by.
 - A **person** labels tickets, answers `agent-needs-help`, reviews protected paths and merges.

@@ -15,9 +15,20 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CODING_TOOLS, READ_ONLY_TOOLS, runAgent } from "./lib/agent";
-import { gitAuthEnv, withoutGitHubTokens } from "./lib/credentials";
+import { withoutGitHubTokens } from "./lib/credentials";
 import { criteriaProblems, evaluateLocalGate, findingKey, loadPolicy, planResolution, type LocalGateResult } from "./lib/gate";
-import { assertClean, dirtyPaths, discardChanges } from "./lib/git";
+import {
+  assertClean,
+  commitAll,
+  dirtyPaths,
+  discardChanges,
+  fetchBranch,
+  localGit,
+  objectStore,
+  pushCommit,
+  trackedCommit,
+  tryLocalGit,
+} from "./lib/git";
 import * as gh from "./lib/github";
 import {
   dismiss,
@@ -187,29 +198,38 @@ const bullets = (xs: string[] = []) => (xs.length ? xs.map((x) => `- ${x}`).join
 // ---------------------------------------------------------------- the run
 
 /**
- * Environment for a git fetch or push: the token rides along for this one command only
- * (the checkout keeps no credentials on disk for the agent to read).
+ * The token for a fetch or push. It rides along for that one git command only (the checkout
+ * keeps no credentials on disk for the agent to read); see pushCommit and fetchBranch.
  */
-const gitRemoteEnv = () => gitAuthEnv(process.env.GH_TOKEN || process.env.GITHUB_TOKEN, withoutGitHubTokens(process.env));
+const pushToken = () => process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
 
-/**
- * For anything that can run code the agent wrote: npm scripts and tests, or git hooks
- * when the runner commits. None of it gets a GitHub token.
- */
+/** Where the runner fetches and pushes: named here, never read from a remote the agent could rewrite. */
+const remoteUrl = (repoSlug: string) => `https://github.com/${repoSlug}.git`;
+
+/** For anything that can run code the agent wrote: npm scripts and tests. None of it gets a GitHub token. */
 const npmEnv = () => withoutGitHubTokens(process.env);
-const localGitEnv = npmEnv;
 
-function prepareWorkspace(branch: string, inPlace: boolean, n: number): string {
-  must("git", ["fetch", "origin", "main"], { cwd: ROOT, env: gitRemoteEnv() });
+type Workspace = {
+  cwd: string;
+  /** The object store, resolved before the agent runs (pushCommit borrows it). */
+  objects: string;
+  /** What the remote branch held before the run (null: it did not exist); the push may only replace that. */
+  lease: string | null;
+};
+
+function prepareWorkspace(branch: string, inPlace: boolean, n: number, repoSlug: string): Workspace {
+  fetchBranch(ROOT, remoteUrl(repoSlug), "main", pushToken());
+  const lease = trackedCommit(ROOT, branch);
+  let cwd = ROOT;
   if (inPlace) {
-    must("git", ["checkout", "-B", branch, "origin/main"], { cwd: ROOT });
-    return ROOT;
+    localGit(ROOT, ["checkout", "-B", branch, "origin/main"]);
+  } else {
+    cwd = join(ROOT, ".factory", "work", String(n));
+    tryLocalGit(ROOT, ["worktree", "remove", "--force", cwd]);
+    localGit(ROOT, ["worktree", "add", "-B", branch, cwd, "origin/main"]);
+    must("npm", ["ci", "--no-audit", "--no-fund"], { cwd, env: npmEnv() });
   }
-  const dir = join(ROOT, ".factory", "work", String(n));
-  run("git", ["worktree", "remove", "--force", dir], { cwd: ROOT });
-  must("git", ["worktree", "add", "-B", branch, dir, "origin/main"], { cwd: ROOT });
-  must("npm", ["ci", "--no-audit", "--no-fund"], { cwd: dir, env: npmEnv() });
-  return dir;
+  return { cwd, objects: objectStore(cwd), lease };
 }
 
 function runChecks(cwd: string): { ok: boolean; tail: string } {
@@ -273,7 +293,8 @@ function workTicket(issue: gh.Issue, rec: RunRecord, policy: GatePolicy, repoSlu
   const n = issue.number;
   const branch = rec.branch;
   gh.comment(n, `Picked up by the factory (${rec.runUrl}). Branch \`${branch}\`.`);
-  const cwd = prepareWorkspace(branch, inPlace, n);
+  const workspace = prepareWorkspace(branch, inPlace, n, repoSlug);
+  const { cwd } = workspace;
 
   // 1. Standards Qodo says apply to this ticket. A failed lookup is recorded and shown on the
   //    issue and in the PR, so it is never mistaken for "no standards apply".
@@ -387,9 +408,8 @@ function workTicket(issue: gh.Issue, rec: RunRecord, policy: GatePolicy, repoSlu
   if (!result || result.status !== "pass") return stopForHelp(rec, "the quality gate was not met");
 
   // 5. Commit, push, open the PR. Only the runner can do this.
-  must("git", ["add", "-A", "--", ".", ":!.factory-review-context.json"], { cwd, env: localGitEnv() });
-  must("git", ["commit", "-m", `${commitType(issue)}: ${issue.title} (#${n})`, "-m", `Factory run: ${rec.runUrl}`], { cwd, env: localGitEnv() });
-  must("git", ["push", "--force-with-lease", "-u", "origin", branch], { cwd, env: gitRemoteEnv() });
+  const sha = commitAll(cwd, [`${commitType(issue)}: ${issue.title} (#${n})`, `Factory run: ${rec.runUrl}`]);
+  pushCommit({ objects: workspace.objects, sha, url: remoteUrl(repoSlug), branch, token: pushToken(), lease: workspace.lease });
   rec.outcome = "pr-opened";
   rec.finishedAt = new Date().toISOString();
   rec.pr = gh.createPull({ branch, title: issue.title, body: prBody(issue, rec, result, impl.structured.summary), labels: ["agent-pr"] });
@@ -597,16 +617,19 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
   }
   log(`PR #${n}: ${open.length} open finding(s)`);
 
-  must("git", ["fetch", "origin", pr.headRefName], { cwd: ROOT, env: gitRemoteEnv() });
+  const url = remoteUrl(gh.repo());
+  fetchBranch(ROOT, url, pr.headRefName, pushToken());
   let cwd = ROOT;
   if (inPlace) {
-    must("git", ["checkout", "-B", pr.headRefName, `origin/${pr.headRefName}`], { cwd: ROOT });
+    localGit(ROOT, ["checkout", "-B", pr.headRefName, `origin/${pr.headRefName}`]);
   } else {
     cwd = join(ROOT, ".factory", "work", `pr-${n}`);
-    run("git", ["worktree", "remove", "--force", cwd], { cwd: ROOT });
-    must("git", ["worktree", "add", "-B", pr.headRefName, cwd, `origin/${pr.headRefName}`], { cwd: ROOT });
+    tryLocalGit(ROOT, ["worktree", "remove", "--force", cwd]);
+    localGit(ROOT, ["worktree", "add", "-B", pr.headRefName, cwd, `origin/${pr.headRefName}`]);
     must("npm", ["ci", "--no-audit", "--no-fund"], { cwd, env: npmEnv() });
   }
+  // Resolved now, before the agent can touch the checkout.
+  const objects = objectStore(cwd);
 
   const fix = runAgent<Fix>(
     prompt("fix", {
@@ -640,9 +663,9 @@ async function resolvePull(n: number, inPlace: boolean, decisionsFile?: string):
     // staged deletions included.
     discardChanges(cwd);
   } else {
-    must("git", ["add", "-A", "--", ".", ":!.factory-review-context.json"], { cwd, env: localGitEnv() });
-    must("git", ["commit", "-m", `fix: address Qodo review findings on #${n}`, "-m", changes], { cwd, env: localGitEnv() });
-    must("git", ["push", "origin", `HEAD:${pr.headRefName}`], { cwd, env: gitRemoteEnv() });
+    const sha = commitAll(cwd, [`fix: address Qodo review findings on #${n}`, changes]);
+    // Fast-forward only: never replaces commits someone else pushed to the PR meanwhile.
+    pushCommit({ objects, sha, url, branch: pr.headRefName, token: pushToken() });
   }
 
   // Record each outcome in Qodo, and keep what Qodo refused: a failed update must not read as done.

@@ -1,12 +1,47 @@
-import { withoutGitHubTokens } from "./credentials";
-import { must } from "./sh";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { gitAuthEnv, withoutGitHubTokens } from "./credentials";
+import { must, run, type RunResult } from "./sh";
 
-/** Paths with uncommitted changes (staged, unstaged or untracked), factory runtime files excluded. */
+/**
+ * Git on the local checkout, never with a GitHub token. After the agent ran, the checkout's
+ * config, hooks and even its `.git` link may be the agent's: `git status` alone runs a
+ * planted `core.fsmonitor` command, which would see every variable in git's environment.
+ */
+export function localGit(cwd: string, args: string[]): string {
+  return must("git", args, { cwd, env: withoutGitHubTokens(process.env) });
+}
+
+/** Like localGit, but returns the result instead of throwing. */
+export function tryLocalGit(cwd: string, args: string[]): RunResult {
+  return run("git", args, { cwd, env: withoutGitHubTokens(process.env) });
+}
+
+/**
+ * Files the runner itself writes into a checkout. They never count as changes and never go
+ * into a commit. Exact paths, not a prefix: a person's own `.factory-notes.md` is a change.
+ */
+export const RUNNER_PATHS = [".factory-review-context.json", ".factory"] as const;
+
+const isRunnerPath = (p: string) => RUNNER_PATHS.some((r) => p === r || p.startsWith(`${r}/`));
+
+/**
+ * Paths with uncommitted changes (staged, unstaged or untracked, both sides of a rename):
+ * exactly what commitAll would commit.
+ */
 export function dirtyPaths(cwd: string): string[] {
-  return must("git", ["status", "--porcelain"], { cwd })
-    .split("\n")
-    .map((l) => l.slice(3).trim())
-    .filter((p) => p && !p.startsWith(".factory"));
+  // -z: paths come raw (no quoting of spaces or non-ASCII), each followed by NUL;
+  // a rename or copy is followed by its original path as one more field.
+  const fields = localGit(cwd, ["status", "--porcelain", "-z"]).split("\0");
+  const paths: string[] = [];
+  for (let i = 0; i < fields.length; i++) {
+    const entry = fields[i]!;
+    if (entry.length < 4) continue;
+    paths.push(entry.slice(3));
+    if (/[RC]/.test(entry.slice(0, 2)) && fields[i + 1]) paths.push(fields[++i]!);
+  }
+  return paths.filter((p) => !isRunnerPath(p));
 }
 
 /**
@@ -28,8 +63,75 @@ export function assertClean(cwd: string): void {
  * and untracked files. Ignored files (node_modules, .env, .factory) stay.
  */
 export function discardChanges(cwd: string): void {
-  // The agent may have left hooks behind; they never see a GitHub token.
-  const env = withoutGitHubTokens(process.env);
-  must("git", ["reset", "--hard", "HEAD"], { cwd, env });
-  must("git", ["clean", "-fd"], { cwd, env });
+  localGit(cwd, ["reset", "--hard", "HEAD"]);
+  localGit(cwd, ["clean", "-fd"]);
+}
+
+const COMMIT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+/** Commits every change dirtyPaths lists (the runner's own files stay out) and returns the commit id. */
+export function commitAll(cwd: string, messages: string[]): string {
+  localGit(cwd, ["add", "-A", "--", ".", ...RUNNER_PATHS.map((p) => `:(exclude)${p}`)]);
+  localGit(cwd, ["commit", "-q", ...messages.flatMap((m) => ["-m", m])]);
+  const sha = localGit(cwd, ["rev-parse", "HEAD"]).trim();
+  if (!COMMIT_ID.test(sha)) throw new Error(`git rev-parse HEAD did not return a commit id: ${sha.slice(0, 80)}`);
+  return sha;
+}
+
+/**
+ * The checkout's object store, as an absolute path. Resolve it before the agent runs: later
+ * the agent may have pointed the checkout's `.git` link somewhere else.
+ */
+export function objectStore(cwd: string): string {
+  return resolve(cwd, localGit(cwd, ["rev-parse", "--git-common-dir"]).trim(), "objects");
+}
+
+/** The commit a branch had in this checkout's remote-tracking refs, or null when there is none. */
+export function trackedCommit(cwd: string, branch: string): string | null {
+  const r = tryLocalGit(cwd, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}^{commit}`]);
+  return r.code === 0 ? r.stdout.trim() : null;
+}
+
+/** Fetches `branch` from `url` into refs/remotes/origin/<branch>. Run it before the agent works in `cwd`. */
+export function fetchBranch(cwd: string, url: string, branch: string, token?: string): void {
+  must("git", ["fetch", "-q", url, `+refs/heads/${branch}:refs/remotes/origin/${branch}`], {
+    cwd,
+    env: gitAuthEnv(token, withoutGitHubTokens(process.env)),
+  });
+}
+
+export type PushOptions = {
+  /** Object store resolved before the agent ran (objectStore). */
+  objects: string;
+  /** The commit the runner made. */
+  sha: string;
+  /** Where to push, named by the runner, never read from the checkout's remotes. */
+  url: string;
+  branch: string;
+  token?: string;
+  /**
+   * Omitted: fast-forward only. Otherwise the commit the branch must still hold for the push
+   * to replace it (null: the branch must not exist yet).
+   */
+  lease?: string | null;
+};
+
+/**
+ * Pushes the runner's commit with the token from a new, empty git directory that only borrows
+ * the object store. Nothing the agent could have written (the checkout's config, remotes, URL
+ * rewrites, hooks, fsmonitor, its `.git` link) is read while the token is in git's environment.
+ */
+export function pushCommit(opts: PushOptions): void {
+  if (!COMMIT_ID.test(opts.sha)) throw new Error(`refusing to push: "${opts.sha.slice(0, 80)}" is not a commit id`);
+  const gitDir = mkdtempSync(join(tmpdir(), "factory-push-"));
+  try {
+    const plain = withoutGitHubTokens(process.env);
+    must("git", ["init", "-q", "--bare", "--template=", gitDir], { cwd: gitDir, env: plain });
+    const args = [`--git-dir=${gitDir}`, "push", "-q"];
+    if (opts.lease !== undefined) args.push(`--force-with-lease=refs/heads/${opts.branch}:${opts.lease ?? ""}`);
+    args.push(opts.url, `${opts.sha}:refs/heads/${opts.branch}`);
+    must("git", args, { cwd: gitDir, env: { ...gitAuthEnv(opts.token, plain), GIT_ALTERNATE_OBJECT_DIRECTORIES: opts.objects } });
+  } finally {
+    rmSync(gitDir, { recursive: true, force: true });
+  }
 }

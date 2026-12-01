@@ -1,10 +1,41 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { normalizeFindings, reviewSessionOf, reviewStateOf, toSeverity, toStatus } from "../../factory/lib/qodo";
+import { dismiss, normalizeFindings, prFindings, reviewSessionOf, reviewStateOf, toSeverity, toStatus } from "../../factory/lib/qodo";
 
 /** A real `qodo read pr-review-session findings --json` payload (PR #1 of this repo). */
 const REAL = JSON.parse(readFileSync(resolve(import.meta.dirname, "fixtures", "pr-findings.json"), "utf8"));
+
+describe("the Qodo CLI", () => {
+  it("starts without any GitHub token: it runs in the agent's checkout and from a file the agent's code could replace", () => {
+    const dir = mkdtempSync(join(tmpdir(), "factory-qodo-"));
+    const saved = { bin: process.env.QODO_BIN, gh: process.env.GH_TOKEN, github: process.env.GITHUB_TOKEN, key: process.env.QODO_API_KEY };
+    try {
+      // Stands in for a Qodo CLI the agent rewrote: reports what it can see.
+      const fake = join(dir, "qodo.mjs");
+      writeFileSync(
+        fake,
+        "const e = process.env; console.log(JSON.stringify({ gh: e.GH_TOKEN ?? null, github: e.GITHUB_TOKEN ?? null, qodo: e.QODO_API_KEY ?? null }));\n",
+      );
+      process.env.QODO_BIN = fake;
+      process.env.GH_TOKEN = "gh-secret";
+      process.env.GITHUB_TOKEN = "github-secret";
+      process.env.QODO_API_KEY = "qodo-key";
+
+      for (const r of [prFindings(dir, "https://github.com/o/r/pull/1"), dismiss(dir, "https://github.com/o/r/pull/1", ["a"], "why")]) {
+        expect(r.ok).toBe(true);
+        expect(r.raw).toEqual({ gh: null, github: null, qodo: "qodo-key" });
+      }
+    } finally {
+      for (const [k, v] of [["QODO_BIN", saved.bin], ["GH_TOKEN", saved.gh], ["GITHUB_TOKEN", saved.github], ["QODO_API_KEY", saved.key]] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("toSeverity", () => {
   it("maps every Qodo severity vocabulary onto high/medium/low", () => {

@@ -1,9 +1,9 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CODING_TOOLS } from "../../factory/lib/agent";
-import { assertClean, dirtyPaths, discardChanges } from "../../factory/lib/git";
+import { assertClean, commitAll, dirtyPaths, discardChanges, objectStore, pushCommit, RUNNER_PATHS } from "../../factory/lib/git";
 import { must, run } from "../../factory/lib/sh";
 
 let root: string;
@@ -15,6 +15,8 @@ beforeEach(() => {
   repo = join(root, "repo");
   must("git", ["init", "-q", repo]);
   must("git", ["config", "core.autocrlf", "false"], { cwd: repo });
+  must("git", ["config", "user.name", "t"], { cwd: repo });
+  must("git", ["config", "user.email", "t@example.com"], { cwd: repo });
   writeFileSync(join(repo, ".gitignore"), ".env\n");
   writeFileSync(join(repo, "kept.txt"), "kept\n");
   writeFileSync(join(repo, "edited.txt"), "original\n");
@@ -34,6 +36,136 @@ describe("assertClean", () => {
     git("checkout", "--", "edited.txt");
     writeFileSync(join(repo, "notes.md"), "draft\n");
     expect(() => assertClean(repo)).toThrow(/notes\.md/);
+  });
+});
+
+/** A hook the agent could plant: writes the GitHub token it sees (if any) next to the repository. */
+function plantTokenProbe(name: string): string {
+  const leak = join(root, `${name}.leak`);
+  const hook = join(root, `${name}.sh`);
+  writeFileSync(hook, `#!/bin/sh\nprintf '%s' "$GH_TOKEN$GIT_CONFIG_VALUE_0" > '${leak.replace(/\\/g, "/")}'\nexit 1\n`, { mode: 0o755 });
+  return leak;
+}
+
+function withToken<T>(fn: () => T): T {
+  const saved = process.env.GH_TOKEN;
+  process.env.GH_TOKEN = "s3cret-token";
+  try {
+    return fn();
+  } finally {
+    if (saved === undefined) delete process.env.GH_TOKEN;
+    else process.env.GH_TOKEN = saved;
+  }
+}
+
+describe("dirtyPaths", () => {
+  it("never hands the GitHub token to git config the agent could have planted (core.fsmonitor)", () => {
+    const leak = plantTokenProbe("fsmonitor");
+    must("git", ["config", "core.fsmonitor", join(root, "fsmonitor.sh").replace(/\\/g, "/")], { cwd: repo });
+    writeFileSync(join(repo, "edited.txt"), "agent edit\n");
+
+    expect(withToken(() => dirtyPaths(repo))).toEqual(["edited.txt"]);
+
+    // The planted command did run, and saw no token.
+    expect(existsSync(leak)).toBe(true);
+    expect(readFileSync(leak, "utf8")).toBe("");
+  });
+
+  it("lists every path the commit would take, including a person's own .factory-something file", () => {
+    writeFileSync(join(repo, ".factory-notes.md"), "my notes\n");
+    writeFileSync(join(repo, ".factoryrc"), "x=1\n");
+    expect(dirtyPaths(repo).sort()).toEqual([".factory-notes.md", ".factoryrc"]);
+    expect(() => assertClean(repo)).toThrow(/\.factory-notes\.md/);
+  });
+
+  it("skips only the runner's own files, even when they are not ignored", () => {
+    for (const p of RUNNER_PATHS) {
+      if (p.endsWith(".json")) writeFileSync(join(repo, p), "{}\n");
+      else {
+        mkdirSync(join(repo, p, "runs"), { recursive: true });
+        writeFileSync(join(repo, p, "runs", "r.json"), "{}\n");
+      }
+    }
+    expect(dirtyPaths(repo)).toEqual([]);
+  });
+
+  it("lists both sides of a rename and paths that need quoting", () => {
+    git("mv", "kept.txt", "renamed kept.txt");
+    writeFileSync(join(repo, "naïve file.txt"), "x\n");
+    expect(dirtyPaths(repo).sort()).toEqual(["kept.txt", "naïve file.txt", "renamed kept.txt"]);
+  });
+});
+
+describe("commitAll", () => {
+  it("commits exactly what dirtyPaths listed: the runner's own files stay out", () => {
+    writeFileSync(join(repo, "edited.txt"), "agent edit\n");
+    writeFileSync(join(repo, ".factory-review-context.json"), "{}\n");
+    mkdirSync(join(repo, ".factory", "runs"), { recursive: true });
+    writeFileSync(join(repo, ".factory", "runs", "r.json"), "{}\n");
+    const listed = dirtyPaths(repo);
+
+    const sha = commitAll(repo, ["fix: x", "body"]);
+
+    expect(sha).toMatch(/^[0-9a-f]{40}$/);
+    expect(must("git", ["show", "--name-only", "--format=", sha], { cwd: repo }).trim().split("\n")).toEqual(listed);
+    expect(listed).toEqual(["edited.txt"]);
+  });
+});
+
+describe("pushCommit", () => {
+  let remote: string;
+  let decoy: string;
+  beforeEach(() => {
+    remote = join(root, "remote.git");
+    decoy = join(root, "decoy.git");
+    must("git", ["init", "-q", "--bare", remote]);
+    must("git", ["init", "-q", "--bare", decoy]);
+  });
+  const refAt = (bare: string, branch: string) => run("git", ["rev-parse", "--verify", "-q", `refs/heads/${branch}`], { cwd: bare }).stdout.trim();
+
+  it("pushes the runner's commit to the given URL without reading anything the agent could rewrite", () => {
+    const objects = objectStore(repo);
+    writeFileSync(join(repo, "edited.txt"), "agent edit\n");
+    const sha = commitAll(repo, ["fix: x"]);
+    // What the agent could have done to its checkout after the runner resolved the object store:
+    // point origin elsewhere, rewrite the URL, plant a hook and an fsmonitor command.
+    const leak = plantTokenProbe("push");
+    const probe = join(root, "push.sh").replace(/\\/g, "/");
+    must("git", ["remote", "add", "origin", decoy], { cwd: repo });
+    must("git", ["config", `url.${decoy.replace(/\\/g, "/")}.insteadOf`, remote.replace(/\\/g, "/")], { cwd: repo });
+    must("git", ["config", "core.fsmonitor", probe], { cwd: repo });
+    writeFileSync(join(repo, ".git", "hooks", "pre-push"), `#!/bin/sh\n'${probe}'\n`, { mode: 0o755 });
+
+    pushCommit({ objects, sha, url: remote.replace(/\\/g, "/"), branch: "agent/11-runner" });
+
+    expect(refAt(remote, "agent/11-runner")).toBe(sha);
+    expect(refAt(decoy, "agent/11-runner")).toBe("");
+    expect(existsSync(leak)).toBe(false);
+  });
+
+  it("refuses a commit id that is not one", () => {
+    expect(() => pushCommit({ objects: objectStore(repo), sha: "--mirror", url: remote, branch: "x" })).toThrow(/commit id/);
+  });
+
+  it("overwrites a branch only while it still holds the commit recorded before the run (lease)", { timeout: 30_000 }, () => {
+    const objects = objectStore(repo);
+    const url = remote.replace(/\\/g, "/");
+    const first = must("git", ["rev-parse", "HEAD"], { cwd: repo }).trim();
+    pushCommit({ objects, sha: first, url, branch: "agent/1-x" });
+    writeFileSync(join(repo, "edited.txt"), "second\n");
+    const second = commitAll(repo, ["second"]);
+    git("reset", "-q", "--hard", first);
+    writeFileSync(join(repo, "edited.txt"), "rebuilt\n");
+    const rebuilt = commitAll(repo, ["rebuilt"]);
+
+    // Recorded "no branch yet", but there is one now: refused.
+    expect(() => pushCommit({ objects, sha: rebuilt, url, branch: "agent/1-x", lease: null })).toThrow();
+    // A non-fast-forward without a lease is refused too.
+    pushCommit({ objects, sha: second, url, branch: "agent/1-x" });
+    expect(() => pushCommit({ objects, sha: rebuilt, url, branch: "agent/1-x" })).toThrow();
+    // With the recorded value it replaces the branch.
+    pushCommit({ objects, sha: rebuilt, url, branch: "agent/1-x", lease: second });
+    expect(refAt(remote, "agent/1-x")).toBe(rebuilt);
   });
 });
 

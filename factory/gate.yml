@@ -32,3 +32,15 @@ protected_paths:
   - ".pr_agent.toml"
   - "REVIEW.md"
   - "AGENTS.md"
+  # What the required checks run. The workflows call `npm run check`, `npm run build` and
+  # `npm run test:e2e`; a PR that rewrites those scripts, the configs they read or the
+  # dependencies they install could turn every required check green without checking anything.
+  - "package.json"
+  - "package-lock.json"
+  - ".npmrc"
+  - "tsconfig*.json"
+  - "eslint.config.*"
+  - "vitest.config.*"
+  - "vite.config.*"
+  - "playwright.config.*"
+  - "scripts/**"

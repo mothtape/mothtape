@@ -1,16 +1,18 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { withoutGitHubTokens } from "./credentials";
 import { run } from "./sh";
 import type { Finding, FindingKind, ReviewState, Severity } from "./types";
 
 /**
- * How to start the Qodo CLI: QODO_BIN if set, else the installed single-file CLI
+ * How to start the Qodo CLI: QODO_BIN if set (a .js/.mjs file runs with node), else the installed single-file CLI
  * (~/.qodo/bin/qodo.mjs, run with node so it works the same on Windows and Linux),
  * else `qodo` on PATH.
  */
 function qodoCommand(): [string, string[]] {
-  if (process.env.QODO_BIN) return [process.env.QODO_BIN, []];
+  const bin = process.env.QODO_BIN;
+  if (bin) return /\.m?js$/.test(bin) ? [process.execPath, [bin]] : [bin, []];
   const mjs = join(homedir(), ".qodo", "bin", "qodo.mjs");
   if (existsSync(mjs)) return [process.execPath, [mjs]];
   return ["qodo", []];
@@ -137,9 +139,14 @@ export function reviewStateOf(session: ReviewSession, headSha: string, progressC
 
 export type QodoCall = { ok: boolean; raw: unknown; stderr: string };
 
+/**
+ * Runs the Qodo CLI without any GitHub token (it never reads one; it authenticates with
+ * QODO_API_KEY, which the agent has anyway). The CLI runs git in the agent's checkout, whose
+ * config may be the agent's, and the CLI file itself is one the agent's code could replace.
+ */
 function call(args: string[], cwd: string): QodoCall {
   const [cmd, pre] = qodoCommand();
-  const r = run(cmd, [...pre, ...args], { cwd, timeout: 20 * 60_000 });
+  const r = run(cmd, [...pre, ...args], { cwd, env: withoutGitHubTokens(process.env), timeout: 20 * 60_000 });
   try {
     return { ok: r.code === 0, raw: JSON.parse(r.stdout), stderr: r.stderr };
   } catch {
