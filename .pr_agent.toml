@@ -1,0 +1,5 @@
+# Qodo code review configuration.
+# Factory pull requests are opened by an automated runner, so they must not be
+# skipped as bot PRs.
+[github_app]
+ignore_bot_pr = false
