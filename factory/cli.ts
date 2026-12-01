@@ -459,7 +459,11 @@ function readiness(n: number, post: boolean): Readiness {
   const review = {
     reviewedSha: session.complete ? session.reviewedSha : null,
     skipped: session.status === "skipped",
-    inProgress: !session.complete && session.status !== null ? true : reviewInProgress(n),
+    // A finished review of the head commit settles it; a progress comment only matters while
+    // the stored session is unfinished or covers an older commit.
+    inProgress: session.complete
+      ? session.reviewedSha !== pr.headRefOid && reviewInProgress(n)
+      : /run|progress|queue|pending|start/i.test(session.status ?? "") || reviewInProgress(n),
   };
   const findings = found.ok ? normalizeFindings(found.raw, policy.local_review.unknown_severity_as) : [];
   const assessed = assessReadiness(
