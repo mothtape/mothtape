@@ -60,11 +60,12 @@ jobs:
           git config user.name "mothtape-factory"
           git config user.email "factory@users.noreply.github.com"
           qodo read whoami --json
-          # Load the managed-tool catalog now: on the first cloud run a cold CLI rejected
-          # `read rules search --query`. Only a warm-up, so it never stops a run by itself: the
-          # runner retries the lookup with --args and shows a failed lookup on the ticket and PR.
-          if ! qodo tools help --json > /dev/null; then
-            echo "::warning::qodo tools help failed, so the Qodo tool catalog was not warmed up. The run goes on; if the standards lookup fails too, the ticket and the PR say so."
+          # Download the managed-tool catalog. A fresh install has none, and without it
+          # `qodo read rules search` knows no options ("unknown option '--query'"), so the
+          # first cloud runs had no Qodo standards. `qodo tools help` only reads the cache.
+          # A failure here doesn't stop the run: the ticket and the PR show a failed lookup.
+          if ! qodo tools --refresh > /dev/null; then
+            echo "::warning::qodo tools --refresh failed, so the run has no Qodo tool catalog; the standards lookup will say so on the ticket and the PR."
           fi
       - name: Run one ticket
         id: run

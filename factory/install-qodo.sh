@@ -23,3 +23,12 @@ mv "$bin/qodo.mjs.download" "$bin/qodo.mjs"
 printf '#!/bin/sh\nexec node "%s/qodo.mjs" "$@"\n' "$bin" > "$bin/qodo"
 chmod +x "$bin/qodo"
 echo "install-qodo: Qodo CLI ${QODO_VERSION} verified (sha256 ${QODO_SHA256})"
+
+# What `qodo login` and Qodo's own installer leave behind, which a CI runner never gets: the
+# distribution origin, and the binding of this CLI to Qodo cloud. Without the binding a CLI that
+# reads its key from QODO_API_KEY refuses public skill setup ("Public Qodo skill setup is not
+# available for this deployment"), which is why the agent had no Qodo skills on the first cloud
+# runs. No secrets are written, and an existing login's files are never touched.
+home="$HOME/.qodo"
+[ -f "$home/update-base-url" ] || printf 'https://get.qodo.ai\n' > "$home/update-base-url"
+[ -f "$home/config.json" ] || printf '{"sdkBaseUrl":"%s","authBaseUrl":"https://qodo-platform.qodo.ai"}\n' "${QODO_BASE_URL:-https://sdk.qodo.ai}" > "$home/config.json"

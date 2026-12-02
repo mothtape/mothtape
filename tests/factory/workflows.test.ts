@@ -132,14 +132,30 @@ describe.skipIf(!hasShell)("install-qodo.sh, run against a fake download", () =>
       expect(c).toContain("--proto =https");
       expect(c).toContain(`https://get.qodo.ai/releases/${version}/`);
     }
+    // The cloud binding `qodo login` would write: without it, public skill setup is refused.
+    expect(JSON.parse(readFileSync(join(home, ".qodo", "config.json"), "utf8"))).toEqual({
+      sdkBaseUrl: "https://sdk.qodo.ai",
+      authBaseUrl: "https://qodo-platform.qodo.ai",
+    });
+    expect(readFileSync(join(home, ".qodo", "update-base-url"), "utf8").trim()).toBe("https://get.qodo.ai");
+  });
+
+  it("never overwrites the config of an existing login", () => {
+    const script = readFileSync(INSTALLER, "utf8");
+    const sha = createHash("sha256").update(PAYLOAD).digest("hex");
+    mkdirSync(join(home, ".qodo"), { recursive: true });
+    writeFileSync(join(home, ".qodo", "config.json"), '{"sdkBaseUrl":"https://qodo.example","email":"me"}\n');
+    const r = install(script.replace(/^QODO_SHA256="[0-9a-f]{64}"$/m, `QODO_SHA256="${sha}"`));
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(join(home, ".qodo", "config.json"), "utf8"))).toEqual({ sdkBaseUrl: "https://qodo.example", email: "me" });
   });
 });
 
-/** Answers `qodo read whoami` and `qodo tools help` with the exit codes the test asks for. */
+/** Answers `qodo read whoami` and `qodo tools --refresh` with the exit codes the test asks for. */
 const FAKE_QODO = `#!/bin/sh
 case "$*" in
   "read whoami"*) exit "$WHOAMI_EXIT" ;;
-  "tools help"*) echo "catalog unavailable" >&2; exit "$TOOLS_EXIT" ;;
+  "tools --refresh"*) echo "catalog unavailable" >&2; exit "$TOOLS_EXIT" ;;
 esac
 exit 99
 `;
@@ -169,7 +185,7 @@ describe.skipIf(!hasShell)("the Identify the factory step, run against a fake qo
   it("goes on with a warning that says why when only the catalog warm-up fails", () => {
     const r = identify(0, 1);
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toMatch(/::warning::qodo tools help failed, so the Qodo tool catalog was not warmed up/);
+    expect(r.stdout).toMatch(/::warning::qodo tools --refresh failed, so the run has no Qodo tool catalog/);
   });
 
   it("stops before the run when the factory cannot identify itself to Qodo", () => {
