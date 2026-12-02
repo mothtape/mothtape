@@ -94,6 +94,8 @@ type RunRecord = {
   standardsError?: string;
   /** Qodo skills that could not be installed for the agent; empty means it had the full toolbox. */
   qodoSkillsMissing?: string[];
+  /** Why each missing skill failed: the installer's last line. */
+  qodoSkillsErrors?: string[];
   plan?: string;
   criteria: { criterion: string; evidence: string; met: boolean }[];
   rounds: Round[];
@@ -283,8 +285,10 @@ function workTicket(issue: gh.Issue, rec: RunRecord, policy: GatePolicy, repoSlu
   const { cwd } = workspace;
 
   // 0. Give the agent Qodo's Agentic Toolbox (Codebase Wisdom, Reviewer, Review Resolver, Get Rules).
-  rec.qodoSkillsMissing = installQodoSkills(cwd);
-  log(rec.qodoSkillsMissing.length ? `qodo skills MISSING: ${rec.qodoSkillsMissing.join(", ")}` : "qodo skills: installed");
+  const skillFailures = installQodoSkills(cwd);
+  rec.qodoSkillsMissing = skillFailures.map((f) => f.name);
+  if (skillFailures.length) rec.qodoSkillsErrors = skillFailures.map((f) => `${f.name}: ${f.reason}`);
+  log(skillFailures.length ? `qodo skills MISSING: ${skillFailures.map((f) => `${f.name} (${f.reason})`).join("; ")}` : "qodo skills: installed");
 
   // 1. Standards Qodo says apply to this ticket. A failed lookup is recorded and shown on the
   //    issue and in the PR, so it is never mistaken for "no standards apply".

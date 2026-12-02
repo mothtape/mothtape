@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { dismiss, dismissArgs, markImplementedArgs, normalizeFindings, prFindings, reviewSessionOf, reviewStateOf, toSeverity, toStatus } from "../../factory/lib/qodo";
+import { dismiss, dismissArgs, installQodoSkills, lastLine, markImplementedArgs, normalizeFindings, prFindings, QODO_SKILLS, reviewSessionOf, reviewStateOf, standardsFor, toSeverity, toStatus } from "../../factory/lib/qodo";
 
 /** A real `qodo read pr-review-session findings --json` payload (PR #1 of this repo). */
 const REAL = JSON.parse(readFileSync(resolve(import.meta.dirname, "fixtures", "pr-findings.json"), "utf8"));
@@ -161,5 +161,78 @@ describe("closing findings in Qodo", () => {
     const args = dismissArgs(["c"], "false_positive", "x".repeat(2500));
     expect(args.slice(0, 6)).toEqual(["pr-review-session", "dismiss", "--finding-ids", "c", "--reason", "false_positive"]);
     expect(args[7]).toHaveLength(2000);
+  });
+});
+
+describe("first cloud run fixes", () => {
+  const withFakeQodo = (script: string, body: (dir: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), "factory-qodo-fake-"));
+    const saved = process.env.QODO_BIN;
+    try {
+      const fake = join(dir, "qodo.mjs");
+      writeFileSync(fake, script);
+      process.env.QODO_BIN = fake;
+      body(dir);
+    } finally {
+      if (saved === undefined) delete process.env.QODO_BIN;
+      else process.env.QODO_BIN = saved;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("retries the standards lookup with --args when the CLI rejects the named flags", () => {
+    const script = [
+      "const a = process.argv.slice(2);",
+      "if (a.includes('--query')) { console.error(\"error: unknown option '--query'\"); process.exit(1); }",
+      "const args = JSON.parse(a[a.indexOf('--args') + 1]);",
+      "console.log(JSON.stringify({ rules: [{ id: 1, name: args.query.split('\\n')[0], top: args.top_k, scope: args.scopes[0] }] }));",
+    ].join("\n");
+    withFakeQodo(script, (dir) => {
+      const r = standardsFor(dir, "o/r", "Ticket title", "body");
+      expect(r.ok).toBe(true);
+      expect(r.raw).toEqual({ rules: [{ id: 1, name: "Name: Ticket title", top: 20, scope: "/o/r/" }] });
+    });
+  });
+
+  it("does not retry a lookup that failed for any other reason, and keeps its error", () => {
+    withFakeQodo("console.error('unauthorized'); process.exit(1);\n", (dir) => {
+      const r = standardsFor(dir, "o/r", "t", "b");
+      expect(r.ok).toBe(false);
+      expect(r.stderr).toContain("unauthorized");
+      expect(r.stderr).not.toContain("--args");
+    });
+  });
+
+  it("counts a skill as installed when its SKILL.md is on disk, whatever the installer printed", () => {
+    const script = [
+      "import { mkdirSync, writeFileSync } from 'node:fs';",
+      "const name = process.argv[4];",
+      "if (name === 'qodo-get-rules') { console.log('claude-code: installed'); process.exit(0); }",
+      "if (name === 'qodo-review-resolver') { console.error('boom: network down\\n  trace 0abc12'); process.exit(1); }",
+      "mkdirSync(`.claude/skills/${name}`, { recursive: true });",
+      "writeFileSync(`.claude/skills/${name}/SKILL.md`, '# skill');",
+      "console.log('Public Qodo skill setup is not available for this deployment.');",
+    ].join("\n");
+    withFakeQodo(script, (dir) => {
+      expect(installQodoSkills(dir)).toEqual([
+        { name: "qodo-review-resolver", reason: "boom: network down" },
+        { name: "qodo-get-rules", reason: "claude-code: installed" },
+      ]);
+    });
+  });
+
+  it("does not count a SKILL.md an earlier run left in the checkout when this install fails", () => {
+    withFakeQodo("console.error('error: unauthorized'); process.exit(1);\n", (dir) => {
+      mkdirSync(join(dir, ".claude", "skills", "qodo-review"), { recursive: true });
+      writeFileSync(join(dir, ".claude", "skills", "qodo-review", "SKILL.md"), "# from an earlier run");
+      expect(installQodoSkills(dir)).toEqual(QODO_SKILLS.map((name) => ({ name, reason: "error: unauthorized" })));
+    });
+  });
+});
+
+describe("lastLine", () => {
+  it("drops colour codes, box marks and trace ids", () => {
+    expect(lastLine("\u001b[90m│\u001b[39m\n\u001b[34m●\u001b[39m  claude-code: installed\n  trace 39edd24c601d\n")).toBe("claude-code: installed");
+    expect(lastLine("")).toBe("");
   });
 });
