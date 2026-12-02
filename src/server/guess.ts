@@ -1,15 +1,10 @@
 import "server-only";
 import { judgeGuess } from "@/core/judge";
-import { formatIssues, Guess, type FindingType, type Verdict } from "@/core/puzzle";
+import { formatIssues, Guess, type Verdict } from "@/core/puzzle";
 import { recordGuess, triesLeft } from "@/core/tries";
 import { answerFor, publicPuzzle } from "@/server/puzzles";
+import { revealOf, type Reveal } from "@/server/reveal";
 import { readTries, triesSetCookie } from "@/server/tries";
-
-export type Reveal = {
-  answer: { file: string; line: number; type: FindingType };
-  explanation: string;
-  fix: string;
-};
 
 export type GuessBody =
   | { error: "invalid_body"; issues: string[] }
@@ -51,11 +46,7 @@ export function playGuess(request: Request, body: unknown, secret: string): Gues
     body: {
       verdict: result,
       triesLeft: triesLeft(next),
-      reveal: {
-        answer: { file: answer.file, line: answer.line, type: answer.type },
-        explanation: answer.explanation,
-        fix: answer.fix,
-      },
+      reveal: revealOf(answer),
     },
     setCookie,
   };
