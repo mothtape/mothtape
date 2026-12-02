@@ -25,10 +25,6 @@ function meta(id: string, date: string | null) {
   };
 }
 
-function answer(line: number) {
-  return { file: "src/a.ts", line, type: "bug", explanation: "secret explanation", fix: "secret fix" };
-}
-
 /** The server module, loaded against a stand-in puzzle index. */
 async function withIndex(puzzles: ReturnType<typeof meta>[], answers: Record<string, unknown>) {
   vi.resetModules();
@@ -43,62 +39,53 @@ afterEach(() => {
   vi.resetModules();
 });
 
-describe("practiceAnswer", () => {
-  it("refuses today's dated puzzle in the real index", () => {
-    expect(real.practiceAnswer("001")).toBeNull();
-  });
-
-  it("refuses dated puzzles, past or future, and unknown ids", async () => {
-    const { practiceAnswer } = await withIndex(
-      [meta("001", "2026-12-01"), meta("002", "2099-01-01"), meta("090", null)],
-      { "001": answer(1), "002": answer(1), "090": answer(1) },
-    );
-    expect(practiceAnswer("001")).toBeNull();
-    expect(practiceAnswer("002")).toBeNull();
-    expect(practiceAnswer("999")).toBeNull();
-  });
-
-  it("returns only where and what for a practice puzzle, never the explanation or fix", async () => {
-    const { practiceAnswer } = await withIndex([meta("090", null)], { "090": answer(1) });
-    const pin = practiceAnswer("090");
-    expect(pin).toEqual({ file: "src/a.ts", line: 1, type: "bug" });
-    expect(JSON.stringify(pin)).not.toContain("secret");
-  });
-});
-
 describe("heroPuzzle", () => {
-  /** Two dated puzzles, 001 today (2026-12-01) and 002 tomorrow, and no practice puzzle. */
-  const datedOnly = () =>
-    withIndex([meta("001", "2026-12-01"), meta("002", "2026-12-02")], { "001": answer(1), "002": answer(1) });
+  /**
+   * Practice puzzles first in the index (where the old hero picked one), then 001 today (2026-12-01)
+   * and 002 tomorrow. Every answer is marked with its puzzle's id, so a leak names its source.
+   */
+  const mixed = () =>
+    withIndex([meta("090", null), meta("001", "2026-12-01"), meta("002", "2026-12-02"), meta("091", null)], {
+      "090": markedAnswer("090", 4090),
+      "001": markedAnswer("001", 4001),
+      "002": markedAnswer("002", 4002),
+      "091": markedAnswer("091", 4091),
+    });
 
-  it("without practice puzzles, shows today's puzzle with no answer pin", async () => {
-    const { heroPuzzle } = await datedOnly();
+  function markedAnswer(id: string, line: number) {
+    return { file: `src/answer-${id}.ts`, line, type: "rule", explanation: `explains ${id}`, fix: `fixes ${id}` };
+  }
+
+  it("is today's puzzle even when practice puzzles come first, never tomorrow's", async () => {
+    const { heroPuzzle } = await mixed();
     const hero = heroPuzzle("2026-12-01");
-    expect(hero?.puzzle.id).toBe("001");
-    expect(hero?.pin).toBeNull();
+    expect(hero?.id).toBe("001");
+    expect(hero?.date).toBe("2026-12-01");
   });
 
-  it("never shows a future puzzle", async () => {
-    const { heroPuzzle } = await datedOnly();
+  it("carries no answer, neither today's nor a practice puzzle's", async () => {
+    const { heroPuzzle } = await mixed();
+    const json = JSON.stringify(heroPuzzle("2026-12-01"));
+    for (const id of ["090", "091", "001", "002"]) {
+      for (const leak of [`answer-${id}`, `4${id}`, `explains ${id}`, `fixes ${id}`]) {
+        expect(json, leak).not.toContain(leak);
+      }
+    }
+    expect(json).not.toMatch(/"(pin|answer|line|type|explanation|fix)":/);
+  });
+
+  it("before the first puzzle day is null, never a practice puzzle instead", async () => {
+    const { heroPuzzle } = await mixed();
     expect(heroPuzzle("2026-11-30")).toBeNull();
   });
 
-  it("in the real index, shows a pinned practice puzzle on any day, never a dated one", () => {
-    for (const day of ["2026-11-30", "2026-12-01", "2027-06-01"]) {
+  it("in the real index, which has practice puzzles, is the day's dated puzzle or nothing", () => {
+    expect(real.allPublicPuzzles("2026-11-30").some((p) => p.date === null)).toBe(true);
+    expect(real.heroPuzzle("2026-11-30")).toBeNull();
+    for (const day of ["2026-12-01", "2026-12-02", "2027-06-01"]) {
       const hero = real.heroPuzzle(day);
-      expect(hero?.puzzle.date, day).toBeNull();
-      expect(hero?.pin, day).not.toBeNull();
-      expect(hero?.pin, day).toEqual(real.practiceAnswer(hero?.puzzle.id ?? ""));
+      expect(hero?.date, day).not.toBeNull();
+      expect(hero, day).toEqual(real.dailyPuzzle(day));
     }
-  });
-
-  it("prefers the first practice puzzle, pinned", async () => {
-    const { heroPuzzle } = await withIndex(
-      [meta("001", "2026-12-01"), meta("090", null), meta("091", null)],
-      { "001": answer(1), "090": answer(1), "091": answer(1) },
-    );
-    const hero = heroPuzzle("2026-12-01");
-    expect(hero?.puzzle.id).toBe("090");
-    expect(hero?.pin).toEqual({ file: "src/a.ts", line: 1, type: "bug" });
   });
 });

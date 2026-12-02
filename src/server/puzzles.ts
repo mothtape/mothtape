@@ -51,31 +51,14 @@ export function answerFor(id: string): Answer {
   return Answer.parse(ANSWERS[id]);
 }
 
-/** Where a problem is and what kind it is: what a practice preview may show, without the explanation. */
-export type AnswerPin = Pick<Answer, "file" | "line" | "type">;
-
 /**
- * The answer of a practice puzzle (date null), for showing on the landing page.
- * Returns null for a dated puzzle, today's included, and for an unknown id: a dated answer
- * only ever leaves the server in the reveal of a solving guess.
+ * The pull request the landing page draws its sample reading paths over: today's puzzle, public
+ * fields only, never anything from its answer. Null before the first puzzle day.
+ *
+ * Never a practice puzzle: a player can open one at any time, so its answer is as secret as
+ * today's (house rule 2), and the hero must not pin, tape or name a line of a puzzle that can
+ * still be played. A future puzzle never counts either (house rule 3).
  */
-export function practiceAnswer(id: string): AnswerPin | null {
-  const p = ALL.find((x) => x.id === id);
-  if (!p || p.date !== null) return null;
-  const { file, line, type } = answerFor(id);
-  return { file, line, type };
-}
-
-/** The pull request the landing page draws its sample reading paths over. */
-export type HeroPuzzle = { puzzle: PublicPuzzle; pin: AnswerPin | null };
-
-/**
- * The first practice puzzle with its answer pin; without practice puzzles, today's puzzle
- * with no pin at all. Null when neither exists (a future puzzle never counts).
- */
-export function heroPuzzle(day = today()): HeroPuzzle | null {
-  const practice = ALL.find((p) => p.date === null);
-  if (practice) return { puzzle: practice, pin: practiceAnswer(practice.id) };
-  const daily = dailyPuzzle(day);
-  return daily ? { puzzle: daily, pin: null } : null;
+export function heroPuzzle(day = today()): PublicPuzzle | null {
+  return dailyPuzzle(day);
 }

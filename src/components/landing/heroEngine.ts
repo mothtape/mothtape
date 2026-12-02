@@ -1,8 +1,9 @@
 /*
  * The hero board's canvas: a diff window, four SAMPLE reading paths replayed 8x faster, Qodo's
- * single straight pass in its own lane, and the visitor's own pointer path. With a practice pin
- * the featured path's right try tapes the pinned line and a chip opens under it; without a pin
- * nothing is taped and no line is singled out. Every path comes from ./trails, never from players.
+ * single straight pass in its own lane, and the visitor's own pointer path. With a target row
+ * the featured path's right try tapes that line and a chip opens under it; without one nothing
+ * is taped and no line is singled out. The landing hero always passes none: it never pins a line
+ * of a puzzle that can still be played. Every path comes from ./trails, never from players.
  */
 import { buildTrail, END_GAP, sampleReaders, UNDER, type HeroRow, type Trail } from "./trails";
 
@@ -11,7 +12,7 @@ export type HeroElements = {
   field: HTMLElement;
   canvas: HTMLCanvasElement;
   hit: HTMLElement;
-  /** The verdict chip; only present with a practice pin. */
+  /** The verdict chip; only used with a target row. */
   chip: HTMLElement | null;
   chipName: HTMLElement | null;
   chipStat: HTMLElement | null;

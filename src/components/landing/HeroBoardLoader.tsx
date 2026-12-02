@@ -11,25 +11,23 @@ const cx = classNames(s);
 const added = (f: DiffFile) => f.lines.filter((l) => l.kind === "add").length;
 
 /**
- * Picks the hero's pull request per request (without a practice puzzle it is today's) and hands
- * the board only the window of rows it draws. A pin, and with it an answer, exists only for a
- * practice puzzle.
+ * Picks today's pull request per request and hands the board only the window of rows it draws,
+ * from the file with the most added lines. Nothing of an answer is read here: no line is pinned,
+ * taped or named. Before the first puzzle day there is no hero.
  */
 export async function HeroBoardLoader() {
   await io();
-  const hero = heroPuzzle();
-  if (!hero) return null;
+  const puzzle = heroPuzzle();
+  if (!puzzle) return null;
 
-  const { puzzle, pin } = hero;
-  const file = pin
-    ? puzzle.diff.find((f) => f.path === pin.file)
-    : puzzle.diff.reduce<DiffFile | undefined>((best, f) => (!best || added(f) > added(best) ? f : best), undefined);
+  const file = puzzle.diff.reduce<DiffFile | undefined>(
+    (best, f) => (!best || added(f) > added(best) ? f : best),
+    undefined,
+  );
   if (!file) return null;
 
   const rows = toHeroRows(file.lines);
-  const pinRow = pin ? rows.findIndex((r) => r.kind !== "del" && r.no === pin.line) : -1;
-  const target = pinRow === -1 ? null : pinRow;
-  const start = heroWindow(rows, target);
+  const start = heroWindow(rows, null);
 
   return (
     <HeroBoard
@@ -37,7 +35,6 @@ export async function HeroBoardLoader() {
       title={puzzle.ticket.title}
       file={file.path}
       rows={rows.slice(start, start + WINDOW_ROWS)}
-      pin={pin && target !== null ? { row: target - start, line: pin.line, type: pin.type } : null}
     />
   );
 }

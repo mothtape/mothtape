@@ -1,8 +1,9 @@
 /*
  * SAMPLE reading paths for the landing hero. Nothing here comes from real players: the waypoints
  * are generated from the diff's own rows with a seeded random number generator, and the UI labels
- * them as sample paths. Tries are only placed when the server handed over a practice answer pin;
- * without one the paths read the code and gather below it, so they point at no line at all.
+ * them as sample paths. Tries are only placed when a caller passes a target row; the landing hero
+ * never does (every puzzle it could show is still playable), so its paths read the code and gather
+ * below it, pointing at no line at all.
  */
 import type { DiffLine } from "@/core/diff";
 
@@ -88,7 +89,7 @@ function spread<T>(list: T[], k: number): T[] {
 
 /**
  * Four sample readers over the window rows (indices relative to the window).
- * `target` is the answer's row when a practice pin was given, else null.
+ * `target` is a row to converge on and tape, else null (the landing hero always passes null).
  */
 export function sampleReaders(rows: HeroRow[], target: number | null): Reader[] {
   const n = rows.length;
