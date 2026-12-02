@@ -47,6 +47,10 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Install Claude Code and the Qodo CLI
+        env:
+          # Not a secret. install-qodo.sh binds the CLI to this endpoint, and the CLI ignores a
+          # binding that names another endpoint than the one the run's QODO_API_KEY is paired with.
+          QODO_BASE_URL: ${{ vars.QODO_BASE_URL }}
         run: |
           # npm 11 skips install scripts unless allowed; Claude Code needs its postinstall.
           npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.333

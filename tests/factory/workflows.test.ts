@@ -99,12 +99,21 @@ describe.skipIf(!hasShell)("install-qodo.sh, run against a fake download", () =>
   const installed = (name: string) => existsSync(join(home, ".qodo", "bin", name));
   const ran = () => existsSync(join(home, "payload-ran"));
 
-  function install(script: string) {
+  function install(script: string, extra: Record<string, string> = {}) {
     writeFileSync(join(home, "install.sh"), script);
     const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === "path") ?? "PATH";
-    const env = { ...process.env, HOME: home, FAKE_PAYLOAD: `${home}/payload`, [pathKey]: `${home}/fakebin${delimiter}${process.env[pathKey] ?? ""}` };
+    const ambient = { ...process.env };
+    delete ambient.QODO_BASE_URL; // the default must not depend on the shell running the tests
+    const env = { ...ambient, HOME: home, FAKE_PAYLOAD: `${home}/payload`, [pathKey]: `${home}/fakebin${delimiter}${process.env[pathKey] ?? ""}`, ...extra };
     return spawnSync("sh", [`${home}/install.sh`], { env, encoding: "utf8" });
   }
+
+  /** The real installer with its pin set to the fake payload, so it gets past the sha256 check. */
+  function installMatching(extra: Record<string, string> = {}) {
+    const sha = createHash("sha256").update(PAYLOAD).digest("hex");
+    return install(readFileSync(INSTALLER, "utf8").replace(/^QODO_SHA256="[0-9a-f]{64}"$/m, `QODO_SHA256="${sha}"`), extra);
+  }
+  const config = () => JSON.parse(readFileSync(join(home, ".qodo", "config.json"), "utf8"));
 
   it("refuses a download that does not match the pinned sha256, and never runs or installs it", () => {
     const r = install(readFileSync(INSTALLER, "utf8"));
@@ -141,13 +150,50 @@ describe.skipIf(!hasShell)("install-qodo.sh, run against a fake download", () =>
   });
 
   it("never overwrites the config of an existing login", () => {
-    const script = readFileSync(INSTALLER, "utf8");
-    const sha = createHash("sha256").update(PAYLOAD).digest("hex");
     mkdirSync(join(home, ".qodo"), { recursive: true });
     writeFileSync(join(home, ".qodo", "config.json"), '{"sdkBaseUrl":"https://qodo.example","email":"me"}\n');
-    const r = install(script.replace(/^QODO_SHA256="[0-9a-f]{64}"$/m, `QODO_SHA256="${sha}"`));
+    const r = installMatching({ QODO_BASE_URL: "https://sdk.qodo.ai" });
     expect(r.status, r.stderr).toBe(0);
-    expect(JSON.parse(readFileSync(join(home, ".qodo", "config.json"), "utf8"))).toEqual({ sdkBaseUrl: "https://qodo.example", email: "me" });
+    expect(config()).toEqual({ sdkBaseUrl: "https://qodo.example", email: "me" });
+  });
+
+  // Qodo (PR #25): the CLI drops a binding whose sdkBaseUrl differs from the run's QODO_BASE_URL,
+  // so a runner configured for another Qodo cloud endpoint must be bound to that endpoint.
+  it("binds to the run's QODO_BASE_URL when it is Qodo's hosted cloud", () => {
+    const r = installMatching({ QODO_BASE_URL: "https://sdk.eu.qodo.ai/" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(config()).toEqual({ sdkBaseUrl: "https://sdk.eu.qodo.ai/", authBaseUrl: "https://qodo-platform.qodo.ai" });
+  });
+
+  it.each([
+    "https://qodo.example.com",
+    "https://acme.st.qodo.ai",
+    "http://sdk.qodo.ai",
+    "https://evil.example/sdk.qodo.ai",
+    "https://sdk.qodo.ai.evil.example",
+    "https://evil.example?sdk.qodo.ai",
+    'https://sdk.qodo.ai/"x',
+  ])("claims no Qodo cloud binding for %s, and still installs", (url) => {
+    const r = installMatching({ QODO_BASE_URL: url });
+    expect(r.status, r.stderr).toBe(0);
+    expect(installed("qodo")).toBe(true);
+    expect(existsSync(join(home, ".qodo", "config.json"))).toBe(false);
+    expect(r.stdout).toMatch(/is not Qodo's hosted cloud; no cloud binding written/);
+    expect(readFileSync(join(home, ".qodo", "update-base-url"), "utf8").trim()).toBe("https://get.qodo.ai");
+  });
+});
+
+// The binding is written at install time and checked at run time, against QODO_BASE_URL both times.
+describe.each(files)("%s gives the Qodo installer the endpoint the run uses", (f) => {
+  const wf = parse(readFileSync(join(WORKFLOWS, f), "utf8")) as Workflow;
+  const jobs = Object.values(wf.jobs).filter((j) => j.steps.some((s) => /install-qodo\.sh/.test(s.run ?? "")));
+  const baseUrl = (j: Workflow["jobs"][string], s: Step) => s.env?.QODO_BASE_URL ?? j.env?.QODO_BASE_URL ?? wf.env?.QODO_BASE_URL;
+
+  it.skipIf(jobs.length === 0)("install-qodo.sh sees the same QODO_BASE_URL as every step that has QODO_API_KEY", () => {
+    for (const j of jobs) {
+      for (const s of j.steps.filter((s) => /install-qodo\.sh/.test(s.run ?? ""))) expect(baseUrl(j, s), s.name).toBe("${{ vars.QODO_BASE_URL }}");
+      for (const s of j.steps.filter((s) => s.env?.QODO_API_KEY ?? j.env?.QODO_API_KEY)) expect(baseUrl(j, s), s.name).toBe("${{ vars.QODO_BASE_URL }}");
+    }
   });
 });
 
