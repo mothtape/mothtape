@@ -77,6 +77,24 @@ describe("three tries, enforced by the server", () => {
     }
   });
 
+  it("says whether the puzzle is still today's when it judges, so a page open across midnight learns it", async () => {
+    // Puzzle 001 is dated 2026-12-01. Two misses on its day, then the clock passes midnight (UTC).
+    let cookie: string | undefined;
+    for (const miss of MISSES.slice(0, 2)) {
+      const res = await guess(miss, cookie);
+      expect((await res.json()).isToday).toBe(true);
+      cookie = cookieFrom(res);
+    }
+    process.env.MOTHTAPE_TODAY = "2026-12-02";
+    const last = await guess(MISSES[2], cookie);
+    expect(await last.json()).toMatchObject({ triesLeft: 0, isToday: false });
+
+    // Past the limit the refusal says it too.
+    const refused = await guess(HIT, cookieFrom(last));
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: "no_tries_left", triesLeft: 0, isToday: false });
+  });
+
   it("does not spend a try on a line outside the diff", async () => {
     const res = await guess({ ...HIT, line: 400 });
     expect(res.status).toBe(400);

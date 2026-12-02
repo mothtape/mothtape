@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { DiffFile, DiffLine } from "@/core/diff";
 import { FINDING_LABELS } from "@/core/labels";
 import type { FindingType, Verdict } from "@/core/puzzle";
+import { isStillToday, type Reveal, revealDecision, revealResult, UNAVAILABLE_TEXT } from "@/core/reveal";
 import { MAX_TRIES } from "@/core/tries";
 import { CodeLine } from "../CodeLine";
 import { classNames } from "../cx";
@@ -13,13 +14,12 @@ import s from "./play.module.css";
 const cx = classNames(s);
 
 type Pick = { file: string; line: number };
-type Reveal = { answer: Pick & { type: FindingType }; explanation: string; fix: string };
 type Attempts = { triesLeft: number; solved: boolean };
 
 const MARKERS: Record<DiffLine["kind"], string> = { add: "+", del: "-", ctx: " ", hunk: "" };
 const TYPES = Object.keys(FINDING_LABELS) as FindingType[];
 
-type BoardProps = { puzzleId: string; diff: DiffFile[] };
+type BoardProps = { puzzleId: string; diff: DiffFile[]; isToday: boolean };
 
 /**
  * Every piece of board state belongs to one puzzle. Cache Components keeps `/play` mounted
@@ -30,7 +30,7 @@ export function GuessBoard(props: BoardProps) {
   return <Board key={props.puzzleId} {...props} />;
 }
 
-function Board({ puzzleId, diff }: BoardProps) {
+function Board({ puzzleId, diff, isToday }: BoardProps) {
   const [pick, setPick] = useState<Pick | null>(null);
   const [type, setType] = useState<FindingType | null>(null);
   const [last, setLast] = useState<Verdict | null>(null);
@@ -38,6 +38,14 @@ function Board({ puzzleId, diff }: BoardProps) {
   const [triesLeft, setTriesLeft] = useState<number | null>(null);
   const [solvedEarlier, setSolvedEarlier] = useState(false);
   const [reveal, setReveal] = useState<(Reveal & { tries: number }) | null>(null);
+  /** The answer of a puzzle that ran out of tries; never set for a solve. */
+  const [late, setLate] = useState<Reveal | null>(null);
+  const [lateUnavailable, setLateUnavailable] = useState(false);
+  /**
+   * The latest guess's word on whether this is today's puzzle; null until a guess answers. Not a copy of the
+   * `isToday` prop: a refresh keeps this board mounted and sends a newer prop, which must still count.
+   */
+  const [guessIsToday, setGuessIsToday] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -63,6 +71,26 @@ function Board({ puzzleId, diff }: BoardProps) {
   const solved = reveal !== null || solvedEarlier;
   const done = solved || left <= 0;
 
+  // Out of tries on a puzzle that is not today's: ask the server for the answer (also after a reload).
+  // A page left open across midnight (UTC) must not keep yesterday's puzzle locked, whichever word sees it first.
+  const decision = revealDecision({ isToday: isStillToday(isToday, guessIsToday), triesLeft, solved });
+  useEffect(() => {
+    if (decision !== "fetch") return;
+    let current = true;
+    fetch(`/api/puzzles/${puzzleId}/reveal`, { cache: "no-store" })
+      .then(async (res) => revealResult(res.status, res.status === 200 ? await res.json() : null))
+      .catch(() => revealResult(null, null))
+      .then((result) => {
+        if (!current) return;
+        if (result.kind === "revealed") setLate(result.reveal);
+        else setLateUnavailable(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, [decision, puzzleId]);
+  const shown = reveal ?? late;
+
   // When a guess ends the round, its controls are disabled under the player's focus. Move focus
   // (and the view) to the outcome instead: the explanation, or the note that no tries are left.
   // Only a guess arms this, so a reload of a finished puzzle never steals focus or scrolls.
@@ -70,14 +98,24 @@ function Board({ puzzleId, diff }: BoardProps) {
   const revealCard = useRef<HTMLDivElement>(null);
   const feedback = useRef<HTMLDivElement>(null);
   const guessEnded = useRef(false);
+  const awaitingLate = useRef(false);
   const reducedMotion = useReducedMotion();
   useEffect(() => {
     if (!done || !guessEnded.current) return;
     guessEnded.current = false;
+    // The late answer is still on its way: the effect below moves focus once it arrives.
+    awaitingLate.current = decision === "fetch";
     const target = revealCard.current ?? feedback.current;
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- armed only when `done` flips
   }, [done, reducedMotion]);
+  useEffect(() => {
+    if (!late || !awaitingLate.current) return;
+    awaitingLate.current = false;
+    revealCard.current?.focus({ preventScroll: true });
+    revealCard.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
+  }, [late, reducedMotion]);
 
   async function submit() {
     if (!pick || !type || done) return;
@@ -91,6 +129,8 @@ function Board({ puzzleId, diff }: BoardProps) {
         body: JSON.stringify({ puzzleId, file: pick.file, line: pick.line, type }),
       });
       const json = await res.json();
+      // Set together with the tries below, so the round never ends on a stale "today".
+      if (typeof json.isToday === "boolean") setGuessIsToday(json.isToday);
       if (res.status === 403 && json.error === "no_tries_left") {
         setTriesLeft(0);
         return;
@@ -129,7 +169,7 @@ function Board({ puzzleId, diff }: BoardProps) {
                 {file.lines.map((line, i) => {
                   const selectable = line.newNo !== null && !done;
                   const selected = pick?.file === file.path && pick.line === line.newNo;
-                  const isAnswer = reveal?.answer.file === file.path && reveal.answer.line === line.newNo;
+                  const isAnswer = shown?.answer.file === file.path && shown.answer.line === line.newNo;
                   const rowClass = cx("row", line.kind, selected && "picked", isAnswer && "taped");
                   const codeId = `${uid}-${fi}-${i}`;
                   const content = (
@@ -138,7 +178,7 @@ function Board({ puzzleId, diff }: BoardProps) {
                       <span className={cx("no")}>{line.newNo ?? ""}</span>
                       <span className={cx("mk")}>{MARKERS[line.kind]}</span>
                       <span id={codeId}>{line.text}</span>
-                      {isAnswer && reveal && <span className={cx("pin")}>{FINDING_LABELS[reveal.answer.type]}</span>}
+                      {isAnswer && shown && <span className={cx("pin")}>{FINDING_LABELS[shown.answer.type]}</span>}
                     </>
                   );
                   return (
@@ -212,32 +252,33 @@ function Board({ puzzleId, diff }: BoardProps) {
           {!reveal && solvedEarlier && (
             <p className={cx("note")}>You already solved this one. A new pull request opens tomorrow.</p>
           )}
-          {!reveal && !solvedEarlier && left <= 0 && (
+          {decision === "today-locked" && (
             <p className={cx("note")}>No tries left. A new pull request opens tomorrow.</p>
           )}
+          {decision === "fetch" && lateUnavailable && <p className={cx("note")}>{UNAVAILABLE_TEXT}</p>}
         </div>
       </div>
 
       {/* Outside the sticky bar, so the explanation never covers the diff. */}
       <div aria-live="polite">
-        {reveal && (
+        {shown && (
           <div className={cx("reveal")} ref={revealCard} tabIndex={-1}>
             <div className={cx("revealHead")}>
               <p className={cx("revealTitle")}>
-                Solved in {reveal.tries} {reveal.tries === 1 ? "try" : "tries"}.
+                {reveal ? `Solved in ${reveal.tries} ${reveal.tries === 1 ? "try" : "tries"}.` : "Out of tries"}
               </p>
               <p className={cx("revealWhere")}>
-                {FINDING_LABELS[reveal.answer.type]} at{" "}
+                {FINDING_LABELS[shown.answer.type]} at{" "}
                 <code>
-                  {reveal.answer.file}:{reveal.answer.line}
+                  {shown.answer.file}:{shown.answer.line}
                 </code>
               </p>
             </div>
             <div className={cx("revealBody")}>
-              <p className={cx("explanation")}>{reveal.explanation}</p>
+              <p className={cx("explanation")}>{shown.explanation}</p>
               <p className={cx("fixLabel")}>The fix</p>
-              <CodeLine n={reveal.answer.line} mark="+" tone="add">
-                {reveal.fix}
+              <CodeLine n={shown.answer.line} mark="+" tone="add">
+                {shown.fix}
               </CodeLine>
             </div>
           </div>

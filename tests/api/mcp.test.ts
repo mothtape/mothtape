@@ -393,7 +393,7 @@ describe("submit_guess keeps the three tries, past the limit", () => {
     for (const guess of [HIT, { ...HIT, type: "bug" }, { ...HIT, line: 400 }, ...MISSES]) {
       const { res, result } = await call("submit_guess", guess, cookie);
       expect(result.isError).toBe(true);
-      expect(result.structuredContent).toEqual({ error: "no_tries_left", triesLeft: 0 });
+      expect(result.structuredContent).toEqual({ error: "no_tries_left", triesLeft: 0, isToday: true });
       expect(res.headers.get("set-cookie")).toBeNull();
     }
   });
@@ -402,7 +402,7 @@ describe("submit_guess keeps the three tries, past the limit", () => {
     let cookie: string | undefined;
     for (const miss of MISSES) cookie = cookieFrom(await httpGuess(miss, cookie));
     const { result } = await call("submit_guess", HIT, cookie);
-    expect(result.structuredContent).toEqual({ error: "no_tries_left", triesLeft: 0 });
+    expect(result.structuredContent).toEqual({ error: "no_tries_left", triesLeft: 0, isToday: true });
 
     const spentOverMcp = await exhaust();
     expect((await httpGuess(HIT, spentOverMcp)).status).toBe(403);

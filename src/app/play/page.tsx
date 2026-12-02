@@ -1,25 +1,33 @@
 import type { Metadata } from "next";
 import { io } from "next/cache";
+import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { classNames } from "@/components/cx";
 import { GuessBoard } from "@/components/play/GuessBoard";
 import { HouseRules } from "@/components/play/HouseRules";
 import s from "@/components/play/play.module.css";
 import { TicketCard } from "@/components/play/TicketCard";
-import { dailyPuzzle } from "@/server/puzzles";
+import { playPuzzle } from "@/server/puzzles";
 
 const cx = classNames(s);
 
-export const metadata: Metadata = {
-  title: "Today's PR",
-  description: "Today's pull request hides one problem. Find the line and name the kind of problem in three tries.",
-};
+type Search = Promise<{ [key: string]: string | string[] | undefined }>;
 
-export default function PlayPage() {
+export async function generateMetadata({ searchParams }: { searchParams: Search }): Promise<Metadata> {
+  await io();
+  const found = playPuzzle((await searchParams).puzzle);
+  const isToday = found.status === "ok" && found.isToday;
+  return {
+    title: isToday ? "Today's PR" : "Play a pull request",
+    description: "A pull request hides one problem. Find the line and name the kind of problem in three tries.",
+  };
+}
+
+export default function PlayPage({ searchParams }: { searchParams: Search }) {
   return (
     <main className={cx("wrap", "page")}>
-      <Suspense fallback={<p className={cx("status")}>Loading today&apos;s pull request…</p>}>
-        <TodayPR />
+      <Suspense fallback={<p className={cx("status")}>Loading the pull request…</p>}>
+        <TodayPR searchParams={searchParams} />
       </Suspense>
     </main>
   );
@@ -27,11 +35,12 @@ export default function PlayPage() {
 
 const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
-/** The daily PR depends on today's UTC date, so it renders per request. */
-async function TodayPR() {
+/** The PR depends on today's UTC date and the query, so it renders per request. */
+async function TodayPR({ searchParams }: { searchParams: Search }) {
   await io();
-  const puzzle = dailyPuzzle();
-  if (!puzzle) {
+  const found = playPuzzle((await searchParams).puzzle);
+  if (found.status === "not_found") notFound();
+  if (found.status === "none") {
     return (
       <>
         <h1 className={cx("title")}>No pull request today.</h1>
@@ -39,11 +48,14 @@ async function TodayPR() {
       </>
     );
   }
+  const { puzzle, isToday } = found;
   return (
     <>
       <header>
         <p className={cx("kicker")}>
-          <span>Today&apos;s PR #{puzzle.ticket.number}</span>
+          <span>
+            {isToday ? "Today's PR" : "PR"} #{puzzle.ticket.number}
+          </span>
           {puzzle.date && <span>{DAY.format(new Date(`${puzzle.date}T00:00:00Z`))}</span>}
           <span>{puzzle.difficulty}</span>
           <span>{puzzle.language}</span>
@@ -59,7 +71,7 @@ async function TodayPR() {
           <TicketCard ticket={puzzle.ticket} />
           <HouseRules rules={puzzle.rules} />
         </aside>
-        <GuessBoard puzzleId={puzzle.id} diff={puzzle.diff} />
+        <GuessBoard puzzleId={puzzle.id} diff={puzzle.diff} isToday={isToday} />
       </div>
     </>
   );
