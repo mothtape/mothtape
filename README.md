@@ -55,3 +55,45 @@ Each puzzle lives in `puzzles/NNN-slug/`:
 | `check.test.ts` | proves the problem is real: the defect reproduces on `after/` and the fix resolves it on `fixed/` |
 
 `npm run verify:puzzles` rejects a puzzle whose diff is stale, whose answer is not a line of the diff, or whose answer names a rule or criterion that does not exist.
+
+## The factory
+
+Puzzles and features are built by a ticket-to-PR factory: a GitHub issue with acceptance criteria goes in, a pull request that passed a local Qodo review gate comes out, and a person merges. How it works, the diagram and every gate: [`factory/README.md`](factory/README.md).
+
+### Set up the factory
+
+What you need, from a clean checkout:
+
+| Tool | Why | How |
+|---|---|---|
+| Node 22.13+ and `npm ci` | the project and the runner (`npx tsx factory/cli.ts`) | `npm ci` may warn that `esbuild`'s install script is not in `allowScripts`; that is harmless here |
+| GitHub CLI `gh`, logged in with write access to the repository | reads tickets, opens PRs, posts readiness | `gh auth login` with the `repo` and `workflow` scopes; check with `gh auth status`. Then `gh auth setup-git`: the runner fetches and pushes with plain `git` over `https://github.com/…`, using `GH_TOKEN` (or `GITHUB_TOKEN`) when one is set and git's own credentials otherwise. Without either, the run takes the ticket, spends agent and Qodo credits, then stops at the push. In a fork, also `gh repo set-default` |
+| Claude Code CLI `claude` | the coding agent, run headless | `npm install -g @anthropic-ai/claude-code@2.1.333` (the version CI pins; newer ones are untested), then run `claude` once to log in, or set `CLAUDE_CODE_OAUTH_TOKEN`. **Uses your Claude plan or API credit.** |
+| Qodo CLI `qodo` 2.9.1 | local review, standards, Codebase Wisdom, PR findings | `sh factory/install-qodo.sh` (downloads the pinned release, checks its sha256 with `sha256sum`, or `shasum` on macOS, and writes `~/.qodo/bin/qodo.mjs` plus a `qodo` launcher), then add `~/.qodo/bin` to `PATH`. **Windows:** run the same script in Git Bash, the shell the coding agent's `Bash` tool uses: the runner starts `qodo.mjs` with `node` by itself, but the agent calls `qodo read …`, which only resolves through that `qodo` launcher. For PowerShell and cmd, also save `@node "%~dp0qodo.mjs" %*` as `%USERPROFILE%\.qodo\bin\qodo.cmd` and add that folder to your user `PATH`. Then `qodo login`, or set `QODO_API_KEY` (Qodo portal → API keys) and `QODO_BASE_URL=https://sdk.qodo.ai`. **Needs a Qodo account; the trial has 100 reviews a day.** |
+
+Check it without changing anything. Run these in order (on Windows, in Git Bash, so `qodo` is checked where the agent will call it); each comment shows what success looks like:
+
+```sh
+gh auth status                               # "Logged in to github.com account …"
+claude --version                             # "2.1.333 (Claude Code)"
+qodo --version                               # "2.9.1"; "command not found" means ~/.qodo/bin is not on PATH yet
+qodo whoami                                  # your Qodo account and https://sdk.qodo.ai
+npm run check                                # ends with "✓" for every puzzle in verify:puzzles
+npx tsx factory/cli.ts pick                  # "nothing to do", or the ticket it would take and its intake result
+npx tsx factory/cli.ts readiness --pr 16     # JSON with "route"; nothing is posted without --post. In a fork, use one of your PR numbers
+```
+
+A safe first run: write an issue with the **Ticket** form (it has an *Acceptance criteria* section), add the `ready-for-agent` label yourself (the label must come from someone with write access), then `npx tsx factory/cli.ts run --issue <N>`. The run creates a branch and a PR, comments on the issue, and spends agent and Qodo credits. It never merges.
+
+### Run it on GitHub Actions
+
+`.github/workflows/factory.yml` runs the same command when a maintainer adds `ready-for-agent`, every night at 02:10 UTC, or from the Actions tab. It needs:
+
+| Name | Kind | What |
+|---|---|---|
+| `FACTORY_GH_TOKEN` | secret | fine-grained token for this repository: contents, issues and pull requests read/write. The runner pushes and opens PRs with it; the agent never sees it |
+| `QODO_API_KEY` | secret | Qodo API key |
+| `CLAUDE_CODE_OAUTH_TOKEN` | secret | from `claude setup-token` |
+| `QODO_BASE_URL` | variable | `https://sdk.qodo.ai` |
+
+`readiness.yml` re-routes every PR when CI finishes, Qodo comments or commits arrive, using the workflow's own token. Qodo's GitHub app must be installed on the repository, and `.pr_agent.toml` keeps `ignore_bot_pr = false` so the factory's PRs get reviewed.
