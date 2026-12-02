@@ -46,6 +46,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # The agent runs the e2e tests it writes (npm run test:e2e), the same as CI does. Without the
+      # browser, run 4 of ticket #3 could not check its new e2e and the gate stopped, as it should.
+      - run: npx playwright install --with-deps chromium
       - name: Install Claude Code and the Qodo CLI
         env:
           # Not a secret. install-qodo.sh binds the CLI to this endpoint, and the CLI ignores a
