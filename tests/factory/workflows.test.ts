@@ -181,6 +181,27 @@ describe.skipIf(!hasShell)("install-qodo.sh, run against a fake download", () =>
     expect(r.stdout).toMatch(/is not Qodo's hosted cloud; no cloud binding written/);
     expect(readFileSync(join(home, ".qodo", "update-base-url"), "utf8").trim()).toBe("https://get.qodo.ai");
   });
+
+  // Qodo (PR #25): a GitHub variable may span lines, and a raw newline (or any control character)
+  // copied into a JSON string left config.json unparseable for the CLI.
+  it.each(["https://sdk.qodo.ai/\n", "https://sdk.qodo.ai/\nhttps://other.example", "https://sdk.qodo.ai/\r", "https://sdk.qodo.ai/\tx"])(
+    "writes no config.json for a QODO_BASE_URL with a control character (%j), says why, and still installs",
+    (url) => {
+      const r = installMatching({ QODO_BASE_URL: url });
+      expect(r.status, r.stderr).toBe(0);
+      expect(installed("qodo")).toBe(true);
+      expect(existsSync(join(home, ".qodo", "config.json"))).toBe(false);
+      expect(r.stdout).toMatch(/host 'none'\) is not Qodo's hosted cloud; no cloud binding written/);
+      expect(r.stdout).toMatch(/must be one https URL on one line, without quotes, backslashes or control characters/);
+    },
+  );
+
+  it("does not add the URL hint when the host was read", () => {
+    const r = installMatching({ QODO_BASE_URL: "https://qodo.example.com" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/host 'qodo.example.com'\) is not Qodo's hosted cloud/);
+    expect(r.stdout).not.toMatch(/must be one https URL/);
+  });
 });
 
 // The binding is written at install time and checked at run time, against QODO_BASE_URL both times.

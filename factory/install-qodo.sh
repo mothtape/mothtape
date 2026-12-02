@@ -40,7 +40,9 @@ home="$HOME/.qodo"
 sdk="${QODO_BASE_URL:-https://sdk.qodo.ai}"
 host=""
 case "$sdk" in
-  *'"'* | *\\*) ;;  # not a URL this script can write into JSON
+  # Not a URL this script can write into a JSON string as is: a quote, a backslash, or a newline or
+  # other control character (a GitHub variable may span lines).
+  *'"'* | *\\* | *[[:cntrl:]]*) ;;
   https://*) host=$(printf '%s' "${sdk#https://}" | tr 'A-Z' 'a-z') ;;
 esac
 host="${host%%[/?#]*}"
@@ -57,4 +59,5 @@ elif [ "$cloud" = yes ]; then
   printf '{"sdkBaseUrl":"%s","authBaseUrl":"https://qodo-platform.qodo.ai"}\n' "$sdk" > "$home/config.json"
 else
   echo "install-qodo: QODO_BASE_URL (host '${host:-none}') is not Qodo's hosted cloud; no cloud binding written, so Qodo's public skills stay unavailable"
+  [ -n "$host" ] || echo "install-qodo: QODO_BASE_URL must be one https URL on one line, without quotes, backslashes or control characters"
 fi
