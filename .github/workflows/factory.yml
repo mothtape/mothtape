@@ -32,15 +32,8 @@ jobs:
     if: github.event_name != 'issues' || github.event.label.name == 'ready-for-agent'
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    env:
-      # The runner pushes and opens the PR with this token so CI and Qodo run on the PR.
-      # It exists only in the runner's environment: the checkout keeps no credentials on disk,
-      # each fetch/push passes it for that one command (factory/lib/credentials.ts), and the
-      # agent and npm scripts are started without it.
-      GH_TOKEN: ${{ secrets.FACTORY_GH_TOKEN }}
-      QODO_API_KEY: ${{ secrets.QODO_API_KEY }}
-      QODO_BASE_URL: ${{ vars.QODO_BASE_URL }}
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    # No job-level env: secrets go only to the steps that use them. `npm ci` and the installs
+    # below run package install scripts, and those must never see a secret.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,16 +53,30 @@ jobs:
           sh factory/install-qodo.sh
           echo "$HOME/.qodo/bin" >> "$GITHUB_PATH"
       - name: Identify the factory
+        env:
+          QODO_API_KEY: ${{ secrets.QODO_API_KEY }}
+          QODO_BASE_URL: ${{ vars.QODO_BASE_URL }}
         run: |
           git config user.name "mothtape-factory"
           git config user.email "factory@users.noreply.github.com"
           qodo read whoami --json
           # Load the managed-tool catalog now: on the first cloud run a cold CLI rejected
-          # `read rules search --query` (the runner also retries with --args).
-          qodo tools help --json > /dev/null
+          # `read rules search --query`. Only a warm-up, so it never stops a run by itself: the
+          # runner retries the lookup with --args and shows a failed lookup on the ticket and PR.
+          if ! qodo tools help --json > /dev/null; then
+            echo "::warning::qodo tools help failed, so the Qodo tool catalog was not warmed up. The run goes on; if the standards lookup fails too, the ticket and the PR say so."
+          fi
       - name: Run one ticket
         id: run
         env:
+          # The runner pushes and opens the PR with this token so CI and Qodo run on the PR.
+          # It exists only in the runner's environment: the checkout keeps no credentials on disk,
+          # each fetch/push passes it for that one command (factory/lib/credentials.ts), and the
+          # agent and npm scripts are started without it.
+          GH_TOKEN: ${{ secrets.FACTORY_GH_TOKEN }}
+          QODO_API_KEY: ${{ secrets.QODO_API_KEY }}
+          QODO_BASE_URL: ${{ vars.QODO_BASE_URL }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
         run: |
           set +e

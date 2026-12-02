@@ -137,6 +137,44 @@ describe("commitAll", () => {
 
     expect(must("git", ["show", "--name-only", "--format=", sha], { cwd: repo }).trim().split("\n")).toEqual(["edited.txt"]);
   });
+
+  // Hooks the agent could plant in its checkout, each making one of commitAll's git calls fail.
+  const hook = (name: string, body: string) => writeFileSync(join(repo, ".git", "hooks", name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const head = () => must("git", ["rev-parse", "HEAD"], { cwd: repo }).trim();
+  const staged = () => must("git", ["diff", "--cached", "--name-only"], { cwd: repo });
+
+  it.each([
+    // After `git add` writes the index, the runner file changes again, so `git rm --cached` refuses it.
+    ["taking the runner's paths back out", "post-index-change", "echo more >> .factory-review-context.json", /git rm -r -q exited 1: .*staged content different/s],
+    ["the commit", "pre-commit", "exit 1", /git commit -q -m exited 1/],
+  ])("when %s fails, it throws with git's error and leaves nothing staged", (_, name, body, error) => {
+    writeFileSync(join(repo, "edited.txt"), "agent edit\n");
+    writeFileSync(join(repo, ".factory-review-context.json"), "{}\n");
+    const before = head();
+    hook(name, body);
+
+    expect(() => commitAll(repo, ["fix: x"])).toThrow(error);
+
+    expect(head()).toBe(before);
+    expect(staged()).toBe("");
+    expect(readFileSync(join(repo, "edited.txt"), "utf8")).toBe("agent edit\n");
+    expect(existsSync(join(repo, ".factory-review-context.json"))).toBe(true);
+    // So the discardChanges that follows a failed run keeps the runner's own file.
+    rmSync(join(repo, ".git", "hooks", name));
+    discardChanges(repo);
+    expect(existsSync(join(repo, ".factory-review-context.json"))).toBe(true);
+    expect(readFileSync(join(repo, "edited.txt"), "utf8")).toBe("original\n");
+  });
+
+  it("says the checkout may still be staged when unstaging fails too", () => {
+    writeFileSync(join(repo, "edited.txt"), "agent edit\n");
+    const before = head();
+    // A lock left after `git add` makes both `git rm --cached` and `git reset` fail.
+    hook("post-index-change", ": > .git/index.lock");
+
+    expect(() => commitAll(repo, ["fix: x"])).toThrow(/git rm -r -q exited 128: .*index\.lock.*unstaging the checkout failed too/s);
+    expect(head()).toBe(before);
+  });
 });
 
 describe("pushCommit", () => {

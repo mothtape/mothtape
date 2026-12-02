@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { dismiss, dismissArgs, installQodoSkills, lastLine, markImplementedArgs, normalizeFindings, prFindings, reviewSessionOf, reviewStateOf, standardsFor, toSeverity, toStatus } from "../../factory/lib/qodo";
+import { dismiss, dismissArgs, installQodoSkills, lastLine, markImplementedArgs, normalizeFindings, prFindings, QODO_SKILLS, reviewSessionOf, reviewStateOf, standardsFor, toSeverity, toStatus } from "../../factory/lib/qodo";
 
 /** A real `qodo read pr-review-session findings --json` payload (PR #1 of this repo). */
 const REAL = JSON.parse(readFileSync(resolve(import.meta.dirname, "fixtures", "pr-findings.json"), "utf8"));
@@ -218,6 +218,14 @@ describe("first cloud run fixes", () => {
         { name: "qodo-review-resolver", reason: "boom: network down" },
         { name: "qodo-get-rules", reason: "claude-code: installed" },
       ]);
+    });
+  });
+
+  it("does not count a SKILL.md an earlier run left in the checkout when this install fails", () => {
+    withFakeQodo("console.error('error: unauthorized'); process.exit(1);\n", (dir) => {
+      mkdirSync(join(dir, ".claude", "skills", "qodo-review"), { recursive: true });
+      writeFileSync(join(dir, ".claude", "skills", "qodo-review", "SKILL.md"), "# from an earlier run");
+      expect(installQodoSkills(dir)).toEqual(QODO_SKILLS.map((name) => ({ name, reason: "error: unauthorized" })));
     });
   });
 });

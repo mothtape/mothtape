@@ -223,16 +223,18 @@ export function lastLine(text: string): string {
 /**
  * Installs the Qodo skills into a checkout for Claude Code (project scope, so they travel
  * with the worktree and never touch a person's global setup). A skill counts as installed
- * when its SKILL.md is on disk afterwards, whatever the installer printed: on the first
- * cloud run the old check (matching words like "not available" in the output) called all
- * four missing. Each failure carries the installer's last line, so the run record says why.
+ * when the installer exits 0 and its SKILL.md is on disk afterwards, whatever the installer
+ * printed: on the first cloud run the old check (matching words like "not available" in the
+ * output) called all four missing. The exit code still counts: a checkout reused by
+ * --in-place keeps the SKILL.md of an earlier run, which must not hide a failed install.
+ * Each failure carries the installer's last line, so the run record says why.
  */
 export function installQodoSkills(cwd: string): SkillFailure[] {
   const [cmd, pre] = qodoCommand();
   const failed: SkillFailure[] = [];
   for (const name of QODO_SKILLS) {
     const r = run(cmd, [...pre, "skills", "install", name, "--project", "--agent", "claude-code", "--yes"], { cwd, timeout: 5 * 60_000 });
-    if (existsSync(join(cwd, ".claude", "skills", name, "SKILL.md"))) continue;
+    if (r.code === 0 && existsSync(join(cwd, ".claude", "skills", name, "SKILL.md"))) continue;
     failed.push({ name, reason: lastLine(r.stderr) || lastLine(r.stdout) || `exit ${r.code}` });
   }
   return failed;
