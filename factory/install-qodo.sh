@@ -36,3 +36,41 @@ mv "$bin/qodo.mjs.download" "$bin/qodo.mjs"
 printf '#!/bin/sh\nexec node "%s/qodo.mjs" "$@"\n' "$bin" > "$bin/qodo"
 chmod +x "$bin/qodo"
 echo "install-qodo: Qodo CLI ${QODO_VERSION} verified (sha256 ${QODO_SHA256})"
+
+# What `qodo login` and Qodo's own installer leave behind, which a CI runner never gets: the
+# distribution origin, and the binding of this CLI to Qodo cloud. Without the binding a CLI that
+# reads its key from QODO_API_KEY refuses public skill setup ("Public Qodo skill setup is not
+# available for this deployment"), which is why the agent had no Qodo skills on the first cloud
+# runs. No secrets are written, and an existing login's files are never touched.
+#
+# The CLI honours the binding only when its sdkBaseUrl is the endpoint the run's QODO_API_KEY is
+# paired with, so this must see the same QODO_BASE_URL as the steps that call qodo. And only Qodo's
+# hosted cloud is bound: its public skills exist for that cloud alone (the CLI's own test: https,
+# a *.qodo.ai or *.codium.ai host, not single-tenant *.st.*), and claiming Qodo cloud's auth for any
+# other deployment would be false. Such a runner gets no config.json, as before.
+home="$HOME/.qodo"
+[ -f "$home/update-base-url" ] || printf 'https://get.qodo.ai\n' > "$home/update-base-url"
+sdk="${QODO_BASE_URL:-https://sdk.qodo.ai}"
+host=""
+case "$sdk" in
+  # Not a URL this script can write into a JSON string as is: a quote, a backslash, or a newline or
+  # other control character (a GitHub variable may span lines).
+  *'"'* | *\\* | *[[:cntrl:]]*) ;;
+  https://*) host=$(printf '%s' "${sdk#https://}" | tr 'A-Z' 'a-z') ;;
+esac
+host="${host%%[/?#]*}"
+host="${host##*@}"
+host="${host%%:*}"
+case "$host" in
+  *.st.qodo.ai | *.st.codium.ai | "") cloud=no ;;
+  *.qodo.ai | *.codium.ai) cloud=yes ;;
+  *) cloud=no ;;
+esac
+if [ -f "$home/config.json" ]; then
+  :
+elif [ "$cloud" = yes ]; then
+  printf '{"sdkBaseUrl":"%s","authBaseUrl":"https://qodo-platform.qodo.ai"}\n' "$sdk" > "$home/config.json"
+else
+  echo "install-qodo: QODO_BASE_URL (host '${host:-none}') is not Qodo's hosted cloud; no cloud binding written, so Qodo's public skills stay unavailable"
+  [ -n "$host" ] || echo "install-qodo: QODO_BASE_URL must be one https URL on one line, without quotes, backslashes or control characters"
+fi
