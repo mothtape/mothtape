@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-/** The server module over the real puzzle index (only puzzle 001, dated 2026-12-01, in this branch). */
+/**
+ * The server module over the real puzzle index: dated puzzles from 001 (2026-12-01) on, plus practice
+ * puzzles (date null). Tests of a branch that needs a particular index use `withIndex` instead.
+ */
 const real = await import("@/server/puzzles");
 
 const DIFF = [{ path: "src/a.ts", lines: [{ kind: "add", text: "const a = 1;", oldNo: null, newNo: 1 }] }];
@@ -64,14 +67,29 @@ describe("practiceAnswer", () => {
 });
 
 describe("heroPuzzle", () => {
-  it("without practice puzzles, shows today's puzzle with no answer pin", () => {
-    const hero = real.heroPuzzle("2026-12-01");
+  /** Two dated puzzles, 001 today (2026-12-01) and 002 tomorrow, and no practice puzzle. */
+  const datedOnly = () =>
+    withIndex([meta("001", "2026-12-01"), meta("002", "2026-12-02")], { "001": answer(1), "002": answer(1) });
+
+  it("without practice puzzles, shows today's puzzle with no answer pin", async () => {
+    const { heroPuzzle } = await datedOnly();
+    const hero = heroPuzzle("2026-12-01");
     expect(hero?.puzzle.id).toBe("001");
     expect(hero?.pin).toBeNull();
   });
 
-  it("never shows a future puzzle", () => {
-    expect(real.heroPuzzle("2026-11-30")).toBeNull();
+  it("never shows a future puzzle", async () => {
+    const { heroPuzzle } = await datedOnly();
+    expect(heroPuzzle("2026-11-30")).toBeNull();
+  });
+
+  it("in the real index, shows a pinned practice puzzle on any day, never a dated one", () => {
+    for (const day of ["2026-11-30", "2026-12-01", "2027-06-01"]) {
+      const hero = real.heroPuzzle(day);
+      expect(hero?.puzzle.date, day).toBeNull();
+      expect(hero?.pin, day).not.toBeNull();
+      expect(hero?.pin, day).toEqual(real.practiceAnswer(hero?.puzzle.id ?? ""));
+    }
   });
 
   it("prefers the first practice puzzle, pinned", async () => {
