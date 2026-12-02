@@ -1,0 +1,5 @@
+GET /api/puzzles/001/reveal -> {"answer":{"file":"src/export/handler.ts","line":17,"type":"requirement"},"explanation":"…","fix":"const key = req.userId;"} [200]
+GET /api/puzzles/002/reveal -> {"error":"not_yet"} [403]
+GET /api/puzzles/003/reveal -> {"error":"not_found"} [404]
+GET /api/puzzles/004/reveal -> {"error":"not_yet"} [403]
+GET /api/puzzles/abc/reveal -> {"error":"invalid_id"} [400]

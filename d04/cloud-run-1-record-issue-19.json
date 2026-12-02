@@ -1,0 +1,119 @@
+{
+  "issue": 19,
+  "branch": "agent/19-main-is-red-the-mcp-future-puzzle-test-a",
+  "startedAt": "2026-12-01T22:27:34.372Z",
+  "standards": [],
+  "criteria": [
+    {
+      "criterion": "npm run check passes",
+      "evidence": "npm run check: typecheck, lint, 25 test files / 233 tests and verify:puzzles all pass. A bare `npx vitest run` fails only because src/generated/*.json isn't built; `npm run check` builds it first.",
+      "met": true
+    },
+    {
+      "criterion": "Test still proves no dated puzzle is revealed before its day",
+      "evidence": "tests/api/mcp.test.ts 'treats a future puzzle exactly like an unknown id in every tool': with MOTHTAPE_TODAY=2026-11-30, submit_guess on 001 equals an unknown id (not_found, no cookie). Every search_archive result has date null, and none is 001, 002 or 003. get_today_puzzle returns no_puzzle_today. The titles of 001, 002 and 003 are absent from all tool JSON.",
+      "met": true
+    },
+    {
+      "criterion": "Test states practice-puzzle behaviour explicitly",
+      "evidence": "A comment in the future-puzzle test says date:null means practice and is searchable on any day. The new test 'lists practice puzzles (date: null) on any day, and a dated puzzle only from its day' checks the same practice ids on 2026-11-30 and 2026-12-01. On 2026-12-01 it adds 001 and still hides 002. That is the edge case, and it shows the dated filter is what is being tested.",
+      "met": true
+    },
+    {
+      "criterion": "Production code unchanged",
+      "evidence": "Only tests/api/mcp.test.ts was edited. Search is correct: practice puzzles have date null and are never future.",
+      "met": true
+    }
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "checks": "pass",
+      "findings": [
+        {
+          "id": "a024ef17-c866-419e-81a9-7b1c166efae3",
+          "title": "Spoiler check misses a single dated leak",
+          "severity": "medium",
+          "kind": "bug",
+          "file": "tests/api/mcp.test.ts",
+          "line": 489,
+          "status": "open"
+        },
+        {
+          "id": "46948283-0002-4c43-a9d4-4731d12b19c8",
+          "title": "Practice puzzle list is not pinned to 004-006",
+          "severity": "low",
+          "kind": "bug",
+          "file": "tests/api/mcp.test.ts",
+          "line": 487,
+          "status": "open"
+        }
+      ],
+      "gate": "fix",
+      "triage": [
+        {
+          "id": "a024ef17-c866-419e-81a9-7b1c166efae3",
+          "verdict": "valid",
+          "evidence": "The old assertion `expect.not.arrayContaining([\"001\",\"002\",\"003\"])` passes if any one id is missing, so a single leaked dated puzzle could slip through. The `date === null` check already catches dated leaks, but the id check was weak. It is now an exact `[\"004\",\"005\",\"006\"]` equality in tests/api/mcp.test.ts. `npm run check` passes."
+        },
+        {
+          "id": "46948283-0002-4c43-a9d4-4731d12b19c8",
+          "verdict": "valid",
+          "evidence": "The list was not pinned to the practice ids 004-006 (puzzles/00[4-6]*/puzzle.json have date null). It is low severity, so it needed no change. The fix for the first finding pins it exactly anyway, in the same assertion."
+        }
+      ],
+      "agentCostUsd": 0.119645
+    },
+    {
+      "round": 2,
+      "checks": "pass",
+      "findings": [
+        {
+          "id": "46948283-0002-4c43-a9d4-4731d12b19c8",
+          "title": "Practice puzzle list is not pinned to 004-006",
+          "severity": "low",
+          "kind": "bug",
+          "file": "tests/api/mcp.test.ts",
+          "line": 487,
+          "status": "resolved"
+        },
+        {
+          "id": "a024ef17-c866-419e-81a9-7b1c166efae3",
+          "title": "Spoiler check misses a single dated leak",
+          "severity": "medium",
+          "kind": "bug",
+          "file": "tests/api/mcp.test.ts",
+          "line": 489,
+          "status": "resolved"
+        }
+      ],
+      "gate": "pass",
+      "triage": [
+        {
+          "id": "46948283-0002-4c43-a9d4-4731d12b19c8",
+          "verdict": "valid",
+          "evidence": "The list was not pinned to the practice ids 004-006 (puzzles/00[4-6]*/puzzle.json have date null). It is low severity, so it needed no change. The fix for the first finding pins it exactly anyway, in the same assertion."
+        },
+        {
+          "id": "a024ef17-c866-419e-81a9-7b1c166efae3",
+          "verdict": "valid",
+          "evidence": "The old assertion `expect.not.arrayContaining([\"001\",\"002\",\"003\"])` passes if any one id is missing, so a single leaked dated puzzle could slip through. The `date === null` check already catches dated leaks, but the id check was weak. It is now an exact `[\"004\",\"005\",\"006\"]` equality in tests/api/mcp.test.ts. `npm run check` passes."
+        }
+      ],
+      "agentCostUsd": 0
+    }
+  ],
+  "costUsd": 0.4493435,
+  "runUrl": "https://github.com/mothtape/mothtape/actions/runs/46759860653",
+  "qodoSkillsMissing": [
+    "qodo-codebase-wisdom",
+    "qodo-review",
+    "qodo-review-resolver",
+    "qodo-get-rules"
+  ],
+  "standardsError": "error: unknown option '--query'",
+  "plan": "- Edit only the test at tests/api/mcp.test.ts:471-491; no production change.\n- Keep the MOTHTAPE_TODAY=2026-11-30 setup and the submit_guess future-vs-unknown assertions (lines 474-478) as they are.\n- Replace the `search_archive({})` equality to `{results: []}` (line 482) with: every result has `date === null` (no dated puzzle appears) and ids do not include '001', '002' or '003'. Also keep the 'rate limit' query returning `{results: []}` (line 481); that one still passes.\n- Add an explicit practice-puzzle assertion: `search_archive({})` returns exactly 004, 005 and 006, all with `date: null`. Better to read the ids from the puzzle metas than hardcode them, so the test does not break when practice puzzles change. Add a comment explaining that `date: null` means practice and is public on any day.\n- Keep the get_today_puzzle `no_puzzle_today` assertion and the 'Rate-limit CSV exports' non-leak check. Extend the non-leak check to the titles of 002 and 003 and to the full search JSON, so the spoiler guard covers all dated puzzles.\n- Edge case: run the same `search_archive({})` with MOTHTAPE_TODAY set to the first puzzle day, 2026-12-01, and check that 001 appears alongside the practice puzzles. That shows the test can fail and that the dated filter is the thing being tested.\n- Verify: run `npx vitest run tests/api/mcp.test.ts`, then `npm run check`. Confirm the env var is restored after the test; check how afterEach in the file handles MOTHTAPE_TODAY.",
+  "outcome": "needs-help",
+  "reason": "the run crashed",
+  "finishedAt": "2026-12-01T22:31:00.511Z"
+}
