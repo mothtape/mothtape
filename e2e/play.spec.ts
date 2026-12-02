@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test("a player finds today's problem and sees the explanation", async ({ page }) => {
   await page.goto("/play");
@@ -60,4 +60,59 @@ test("the board works from the keyboard and announces feedback", async ({ page }
   await page.getByRole("button", { name: /Tape it/ }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("status")).toContainText("Not this line.");
+});
+
+async function missThreeOnPractice(page: Page) {
+  await page.goto("/play?puzzle=004");
+  await page.getByRole("button", { name: "Bug" }).click();
+  for (const line of [6, 7, 8]) {
+    await page.getByRole("button", { name: `src/invites/invites.ts line ${line}`, exact: true }).click();
+    await page.getByRole("button", { name: /Tape it/ }).click();
+    await expect(page.getByRole("button", { name: `Tape it (${3 - (line - 5)} left)` })).toBeVisible();
+  }
+}
+
+test("three misses on a practice puzzle reveal the answer, also after a reload", async ({ page }) => {
+  await missThreeOnPractice(page);
+  await expect(page.getByText("Out of tries")).toBeVisible();
+  await expect(page.getByText("src/invites/invites.ts:57")).toBeVisible();
+  await expect(page.getByText(/Solved in/)).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByText("Out of tries")).toBeVisible();
+  await expect(page.getByText("src/invites/invites.ts:57")).toBeVisible();
+});
+
+test("a refused reveal shows only that the answer is not available", async ({ page }) => {
+  await page.route("**/api/puzzles/004/reveal", (route) => route.fulfill({ status: 403, json: { error: "not_yet" } }));
+  await missThreeOnPractice(page);
+  await expect(page.getByText("The answer is not available yet.")).toBeVisible();
+  await expect(page.getByText("Out of tries")).toHaveCount(0);
+  await expect(page.getByText("src/invites/invites.ts:57")).toHaveCount(0);
+});
+
+test("today's puzzle never asks for the reveal", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/reveal")) asked.push(req.url());
+  });
+  await page.goto("/play");
+  await page.getByRole("button", { name: "Bug" }).click();
+  for (const line of [14, 15, 16]) {
+    await page.getByRole("button", { name: `src/export/handler.ts line ${line}` }).click();
+    await page.getByRole("button", { name: /Tape it/ }).click();
+  }
+  await expect(page.getByText("No tries left. A new pull request opens tomorrow.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("No tries left. A new pull request opens tomorrow.")).toBeVisible();
+  expect(asked).toEqual([]);
+});
+
+test("an unknown or malformed puzzle id is a 404", async ({ page }) => {
+  for (const id of ["999", "abc"]) {
+    // The page streams under Cache Components, so the status line is already 200 when notFound() runs.
+    await page.goto(`/play?puzzle=${id}`);
+    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Tape it/ })).toHaveCount(0);
+  }
 });

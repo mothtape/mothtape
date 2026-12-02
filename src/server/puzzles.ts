@@ -2,7 +2,7 @@ import "server-only";
 import answersJson from "@/generated/answers.json";
 import publicJson from "@/generated/puzzles.public.json";
 import type { DiffFile } from "@/core/diff";
-import { Answer, type PuzzleMeta } from "@/core/puzzle";
+import { Answer, Guess, type PuzzleMeta } from "@/core/puzzle";
 import { isPublic, todayPuzzle, utcToday } from "@/core/schedule";
 import { searchPuzzles, type SearchQuery } from "@/core/search";
 
@@ -13,6 +13,8 @@ export type ArchiveEntry = Pick<PuzzleMeta, "id" | "slug" | "title" | "date" | "
 
 const ALL: PublicPuzzle[] = (publicJson as { puzzles: PublicPuzzle[] }).puzzles;
 const ANSWERS = answersJson as Record<string, unknown>;
+
+const PuzzleId = Guess.shape.puzzleId;
 
 /** Today's UTC date; MOTHTAPE_TODAY pins it for tests and previews. */
 export function today(): string {
@@ -45,6 +47,24 @@ export function searchArchive(q: SearchQuery, day = today()): ArchiveEntry[] {
     difficulty: p.difficulty,
     tags: p.tags,
   }));
+}
+
+/**
+ * The puzzle `/play` shows: the one named by `?puzzle=<id>`, else today's. A malformed, unknown or
+ * future id is `not_found`, exactly like an unknown one (house rule 3). `isToday` is computed here so the
+ * board never needs the date or an answer.
+ */
+export function playPuzzle(
+  raw: string | string[] | undefined,
+  day = today(),
+): { status: "ok"; puzzle: PublicPuzzle; isToday: boolean } | { status: "none" } | { status: "not_found" } {
+  if (raw === undefined) {
+    const puzzle = dailyPuzzle(day);
+    return puzzle ? { status: "ok", puzzle, isToday: puzzle.date === day } : { status: "none" };
+  }
+  const id = PuzzleId.safeParse(raw);
+  const puzzle = id.success ? publicPuzzle(id.data, day) : null;
+  return puzzle ? { status: "ok", puzzle, isToday: puzzle.date === day } : { status: "not_found" };
 }
 
 export function answerFor(id: string): Answer {
