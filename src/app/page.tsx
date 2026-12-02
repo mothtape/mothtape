@@ -1,64 +1,56 @@
-import { io } from "next/cache";
+import Link from "next/link";
 import { Suspense } from "react";
-import { GuessBoard } from "@/components/GuessBoard";
-import { dailyPuzzle } from "@/server/puzzles";
+import { classNames } from "@/components/cx";
+import { FactoryFlow } from "@/components/landing/FactoryFlow";
+import { HeroBoardFallback, HeroBoardLoader } from "@/components/landing/HeroBoardLoader";
+import { HowADayWorks } from "@/components/landing/HowADayWorks";
+import s from "@/components/landing/landing.module.css";
+import { PuzzleProof } from "@/components/landing/PuzzleProof";
+import { ThreeKinds } from "@/components/landing/ThreeKinds";
+import { TrailShare } from "@/components/landing/TrailShare";
+import { RevealOnScroll } from "@/components/RevealOnScroll";
+
+const cx = classNames(s);
 
 export default function Home() {
   return (
-    <main className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-4 py-10">
-      <header className="flex flex-col gap-2">
-        <p className="text-sm text-neutral-500">Mothtape · today&apos;s pull request</p>
-        <h1 className="text-3xl font-semibold tracking-tight">One PR. One problem. Find it before Qodo does.</h1>
-      </header>
-      <Suspense fallback={<p className="text-neutral-500">Loading today&apos;s pull request…</p>}>
-        <TodayPR />
-      </Suspense>
+    <main>
+      <section className={cx("hero")} aria-labelledby="hero-h">
+        <div className={cx("wrap", "hc")}>
+          <h1 id="hero-h" className="h1">
+            <span>See how you</span> <span>read a diff.</span>
+          </h1>
+          <p className={cx("sub")}>
+            One pull request a day hides exactly one bug, rule break or missed requirement. Find the line in three
+            tries, then compare your reading path with Qodo&apos;s.
+          </p>
+          <div className={cx("ctas")}>
+            <Link className="btn" href="/play">
+              Review today&apos;s PR <span aria-hidden="true">&rarr;</span>
+            </Link>
+            <Link className="link" href="/play">
+              Replay a past PR
+            </Link>
+          </div>
+          <p className={cx("proof")}>
+            <span>A new PR every day</span>
+            <span>proven by a failing test</span>
+            <span>
+              <i className={cx("qdash")} aria-hidden="true" />
+              reviewed by Qodo
+            </span>
+          </p>
+          <Suspense fallback={<HeroBoardFallback />}>
+            <HeroBoardLoader />
+          </Suspense>
+        </div>
+      </section>
+      <HowADayWorks />
+      <ThreeKinds />
+      <PuzzleProof />
+      <TrailShare />
+      <FactoryFlow />
+      <RevealOnScroll />
     </main>
-  );
-}
-
-/** The daily PR depends on today's UTC date, so it renders per request. */
-async function TodayPR() {
-  await io();
-  const puzzle = dailyPuzzle();
-  return (
-    <>
-      {!puzzle ? (
-        <p>No pull request today. Come back tomorrow.</p>
-      ) : (
-        <>
-          <section aria-labelledby="ticket-heading" className="rounded-md border border-neutral-200 p-4 dark:border-neutral-800">
-            <p className="font-mono text-xs text-neutral-500">
-              #{puzzle.ticket.number} · {puzzle.date} · {puzzle.difficulty}
-            </p>
-            <h2 id="ticket-heading" className="mt-1 text-xl font-medium">
-              {puzzle.ticket.title}
-            </h2>
-            <p className="mt-2 text-neutral-700 dark:text-neutral-300">{puzzle.ticket.body}</p>
-            <h3 className="mt-4 text-sm font-medium">Acceptance criteria</h3>
-            <ol className="mt-1 list-decimal pl-5 text-sm">
-              {puzzle.ticket.acceptance.map((a) => (
-                <li key={a}>{a}</li>
-              ))}
-            </ol>
-          </section>
-
-          <section aria-labelledby="rules-heading" className="rounded-md border border-neutral-200 p-4 dark:border-neutral-800">
-            <h2 id="rules-heading" className="text-sm font-medium">
-              House rules
-            </h2>
-            <ul className="mt-1 text-sm">
-              {puzzle.rules.map((r) => (
-                <li key={r.id}>
-                  <span className="font-mono text-neutral-500">{r.id}</span> {r.text}
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <GuessBoard puzzleId={puzzle.id} diff={puzzle.diff} />
-        </>
-      )}
-    </>
   );
 }
