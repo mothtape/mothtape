@@ -331,3 +331,14 @@ describe.skipIf(!hasShell)("the Identify the factory step, run against a fake qo
     expect(r.stdout).not.toContain("::warning::");
   });
 });
+
+describe("the factory job can run the e2e tests its agent writes", () => {
+  it("installs Playwright's browser before the run, in a step without secrets", () => {
+    const steps = Object.values(factory.jobs).flatMap((j) => j.steps);
+    const install = steps.findIndex((s) => /playwright install/.test(s.run ?? ""));
+    const run = steps.findIndex((s) => s.name === "Run one ticket");
+    expect(install).toBeGreaterThanOrEqual(0);
+    expect(install).toBeLessThan(run);
+    expect(steps[install]!.env ?? {}).toEqual({});
+  });
+});
