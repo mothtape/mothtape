@@ -50,3 +50,15 @@ export function searchArchive(q: SearchQuery, day = today()): ArchiveEntry[] {
 export function answerFor(id: string): Answer {
   return Answer.parse(ANSWERS[id]);
 }
+
+/**
+ * The pull request the landing page draws its sample reading paths over: today's puzzle, public
+ * fields only, never anything from its answer. Null before the first puzzle day.
+ *
+ * Never a practice puzzle: a player can open one at any time, so its answer is as secret as
+ * today's (house rule 2), and the hero must not pin, tape or name a line of a puzzle that can
+ * still be played. A future puzzle never counts either (house rule 3).
+ */
+export function heroPuzzle(day = today()): PublicPuzzle | null {
+  return dailyPuzzle(day);
+}
