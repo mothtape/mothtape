@@ -108,6 +108,26 @@ test("today's puzzle never asks for the reveal", async ({ page }) => {
   expect(asked).toEqual([]);
 });
 
+test("today's puzzle, missed out after midnight, asks for the reveal", async ({ page }) => {
+  // The server's clock is pinned, so midnight is played by the guess route saying the day has passed.
+  await page.route("**/api/guess", async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), isToday: false } });
+  });
+  const reveal = { answer: { file: "src/export/handler.ts", line: 17, type: "requirement" }, explanation: "e2e", fix: "e2e" };
+  await page.route("**/api/puzzles/001/reveal", (route) => route.fulfill({ status: 200, json: reveal }));
+
+  await page.goto("/play");
+  await page.getByRole("button", { name: "Bug" }).click();
+  for (const line of [14, 15, 16]) {
+    await page.getByRole("button", { name: `src/export/handler.ts line ${line}` }).click();
+    await page.getByRole("button", { name: /Tape it/ }).click();
+  }
+  await expect(page.getByText("Out of tries")).toBeVisible();
+  await expect(page.getByText("src/export/handler.ts:17")).toBeVisible();
+  await expect(page.getByText("No tries left. A new pull request opens tomorrow.")).toHaveCount(0);
+});
+
 test("an unknown or malformed puzzle id is a 404", async ({ page }) => {
   for (const id of ["999", "abc"]) {
     // The page streams under Cache Components, so the status line is already 200 when notFound() runs.

@@ -41,6 +41,11 @@ function Board({ puzzleId, diff, isToday }: BoardProps) {
   /** The answer of a puzzle that ran out of tries; never set for a solve. */
   const [late, setLate] = useState<Reveal | null>(null);
   const [lateUnavailable, setLateUnavailable] = useState(false);
+  /**
+   * Whether this is today's puzzle: what the page was rendered with, until a guess brings the server's
+   * newer word. A page left open across midnight (UTC) must not keep yesterday's puzzle locked.
+   */
+  const [stillToday, setStillToday] = useState(isToday);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -67,7 +72,7 @@ function Board({ puzzleId, diff, isToday }: BoardProps) {
   const done = solved || left <= 0;
 
   // Out of tries on a puzzle that is not today's: ask the server for the answer (also after a reload).
-  const decision = revealDecision({ isToday, triesLeft, solved });
+  const decision = revealDecision({ isToday: stillToday, triesLeft, solved });
   useEffect(() => {
     if (decision !== "fetch") return;
     let current = true;
@@ -123,6 +128,8 @@ function Board({ puzzleId, diff, isToday }: BoardProps) {
         body: JSON.stringify({ puzzleId, file: pick.file, line: pick.line, type }),
       });
       const json = await res.json();
+      // Set together with the tries below, so the round never ends on a stale "today".
+      if (typeof json.isToday === "boolean") setStillToday(json.isToday);
       if (res.status === 403 && json.error === "no_tries_left") {
         setTriesLeft(0);
         return;

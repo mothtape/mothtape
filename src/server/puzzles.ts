@@ -50,6 +50,14 @@ export function searchArchive(q: SearchQuery, day = today()): ArchiveEntry[] {
 }
 
 /**
+ * Whether `puzzle` is today's: dated today (UTC). A practice puzzle never is. The same line `/reveal`
+ * draws: a dated puzzle reveals once this turns false.
+ */
+export function isTodaysPuzzle(puzzle: Pick<PuzzleMeta, "date">, day = today()): boolean {
+  return puzzle.date === day;
+}
+
+/**
  * The puzzle `/play` shows: the one named by `?puzzle=<id>`, else today's. A malformed, unknown or
  * future id is `not_found`, exactly like an unknown one (house rule 3). `isToday` is computed here so the
  * board never needs the date or an answer.
@@ -60,11 +68,11 @@ export function playPuzzle(
 ): { status: "ok"; puzzle: PublicPuzzle; isToday: boolean } | { status: "none" } | { status: "not_found" } {
   if (raw === undefined) {
     const puzzle = dailyPuzzle(day);
-    return puzzle ? { status: "ok", puzzle, isToday: puzzle.date === day } : { status: "none" };
+    return puzzle ? { status: "ok", puzzle, isToday: isTodaysPuzzle(puzzle, day) } : { status: "none" };
   }
   const id = PuzzleId.safeParse(raw);
   const puzzle = id.success ? publicPuzzle(id.data, day) : null;
-  return puzzle ? { status: "ok", puzzle, isToday: puzzle.date === day } : { status: "not_found" };
+  return puzzle ? { status: "ok", puzzle, isToday: isTodaysPuzzle(puzzle, day) } : { status: "not_found" };
 }
 
 export function answerFor(id: string): Answer {
