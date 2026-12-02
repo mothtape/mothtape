@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const WORKFLOWS = join(ROOT, ".github", "workflows");
@@ -33,6 +34,33 @@ describe("workflows run only pinned, verified tools", () => {
     expect(script).toMatch(/^QODO_SHA256="[0-9a-f]{64}"$/m);
     expect(script).toContain("sha256sum");
     expect(script).toContain("shasum -a 256");
+  });
+});
+
+type Step = { name?: string; run?: string; env?: Record<string, string> };
+type Workflow = { env?: Record<string, string>; jobs: Record<string, { env?: Record<string, string>; steps: Step[] }> };
+const factory = parse(readFileSync(join(WORKFLOWS, "factory.yml"), "utf8")) as Workflow;
+const SECRET = /\$\{\{[^}]*\bsecrets\./;
+const secretNames = (env: Record<string, string> = {}) => Object.keys(env).filter((k) => SECRET.test(env[k]!)).sort();
+
+// Qodo (PR #20): with the secrets in the job's env, `npm ci` and `npm install -g --allow-scripts`
+// ran package install scripts that could read every one of them.
+describe("factory.yml hands its secrets only to the steps that use them", () => {
+  it("no workflow-level or job-level env carries a secret", () => {
+    expect(secretNames(factory.env)).toEqual([]);
+    for (const [name, job] of Object.entries(factory.jobs)) expect(secretNames(job.env), `job ${name}`).toEqual([]);
+  });
+
+  it("only Identify the factory and Run one ticket get secrets, and installs get none", () => {
+    const steps = Object.values(factory.jobs).flatMap((j) => j.steps);
+    const withSecrets = Object.fromEntries(steps.filter((s) => secretNames(s.env).length).map((s) => [s.name, secretNames(s.env)]));
+    expect(withSecrets).toEqual({
+      "Identify the factory": ["QODO_API_KEY"],
+      "Run one ticket": ["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN", "QODO_API_KEY"],
+    });
+    const installs = steps.filter((s) => /npm (ci|install|i)\b|install-qodo\.sh/.test(s.run ?? ""));
+    expect(installs.length).toBeGreaterThanOrEqual(2);
+    for (const s of installs) expect(secretNames(s.env), s.name ?? s.run).toEqual([]);
   });
 });
 
@@ -170,5 +198,53 @@ describe.skipIf(!hasShell)("install-qodo.sh, run against a fake download", () =>
       expect(c).toContain("--proto =https");
       expect(c).toContain(`https://get.qodo.ai/releases/${version}/`);
     }
+  });
+});
+
+/** Answers `qodo read whoami` and `qodo tools help` with the exit codes the test asks for. */
+const FAKE_QODO = `#!/bin/sh
+case "$*" in
+  "read whoami"*) exit "$WHOAMI_EXIT" ;;
+  "tools help"*) echo "catalog unavailable" >&2; exit "$TOOLS_EXIT" ;;
+esac
+exit 99
+`;
+
+// The catalog warm-up is a guess at the first cloud run's "unknown option '--query'"; the runner
+// already retries the lookup and reports a failed one. Qodo (PR #20) flagged that the warm-up
+// alone could stop every ticket run, so it may fail only with a warning.
+describe.skipIf(!hasShell)("the Identify the factory step, run against a fake qodo", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "factory-identify-")).replace(/\\/g, "/");
+    mkdirSync(join(dir, "fakebin"));
+    writeFileSync(join(dir, "fakebin", "qodo"), FAKE_QODO, { mode: 0o755 });
+    writeFileSync(join(dir, "fakebin", "git"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  function identify(whoamiExit: number, toolsExit: number) {
+    const step = Object.values(factory.jobs).flatMap((j) => j.steps).find((s) => s.name === "Identify the factory");
+    writeFileSync(join(dir, "step.sh"), step!.run!);
+    const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === "path") ?? "PATH";
+    const env = { ...process.env, WHOAMI_EXIT: String(whoamiExit), TOOLS_EXIT: String(toolsExit), [pathKey]: `${dir}/fakebin${delimiter}${process.env[pathKey] ?? ""}` };
+    // Actions runs `bash -e`: any failing command not tested by an `if` ends the step.
+    return spawnSync("sh", ["-e", `${dir}/step.sh`], { cwd: dir, env, encoding: "utf8" });
+  }
+
+  it("goes on with a warning that says why when only the catalog warm-up fails", () => {
+    const r = identify(0, 1);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/::warning::qodo tools help failed, so the Qodo tool catalog was not warmed up/);
+  });
+
+  it("stops before the run when the factory cannot identify itself to Qodo", () => {
+    expect(identify(1, 0).status).not.toBe(0);
+  });
+
+  it("passes quietly when both calls work", () => {
+    const r = identify(0, 0);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain("::warning::");
   });
 });
