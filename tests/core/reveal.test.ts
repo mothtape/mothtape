@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { revealDecision, revealResult, UNAVAILABLE_TEXT } from "@/core/reveal";
+import { isStillToday, revealDecision, revealResult, UNAVAILABLE_TEXT } from "@/core/reveal";
 
 describe("revealDecision", () => {
   it("fetches the answer after the third miss on a puzzle that is not today's", () => {
@@ -23,6 +23,29 @@ describe("revealDecision", () => {
   it("does nothing for a solved puzzle", () => {
     expect(revealDecision({ isToday: false, triesLeft: 0, solved: true })).toBe("none");
     expect(revealDecision({ isToday: true, triesLeft: 0, solved: true })).toBe("none");
+  });
+});
+
+describe("isStillToday", () => {
+  it("is the page's word until a guess answers", () => {
+    expect(isStillToday(true, null)).toBe(true);
+    expect(isStillToday(false, null)).toBe(false);
+  });
+
+  it("ends when the guess that ends the round arrives after midnight", () => {
+    expect(isStillToday(true, false)).toBe(false);
+  });
+
+  it("ends when a refresh after midnight re-renders the mounted board, even after a guess said today", () => {
+    // Three misses before midnight (guess: today), then a refresh keeps the board and sends isToday false.
+    const isToday = isStillToday(false, true);
+    expect(isToday).toBe(false);
+    expect(revealDecision({ isToday, triesLeft: 0, solved: false })).toBe("fetch");
+  });
+
+  it("stays today only while both words say so", () => {
+    expect(isStillToday(true, true)).toBe(true);
+    expect(revealDecision({ isToday: isStillToday(true, true), triesLeft: 0, solved: false })).toBe("today-locked");
   });
 });
 

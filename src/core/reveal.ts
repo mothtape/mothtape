@@ -11,10 +11,19 @@ export const UNAVAILABLE_TEXT = "The answer is not available yet.";
  * - `today-locked`: today's puzzle is over but its answer stays closed until tomorrow; never ask.
  * - `none`: the round is still on, or the player solved it and already has the answer.
  * The decision only picks whether to ask. The server still decides whether to answer (house rule 1).
- * `isToday` is the server's latest word: the page's, or the guess that ended the round, which wins once
- * midnight (UTC) has passed with the page open.
+ * `isToday` is the server's word on it, combined by `isStillToday` below.
  */
 export type RevealDecision = "none" | "fetch" | "today-locked";
+
+/**
+ * Whether the puzzle is still today's, from the server's two words: the page's `isToday` (sent again by every
+ * render, including a refresh or navigation that keeps the board mounted) and the latest guess's (`null` until
+ * a guess answers). A puzzle stops being today's at midnight (UTC) and never becomes today's again, so whichever
+ * word says it has stopped wins: an older word from either side cannot keep the answer locked after its day.
+ */
+export function isStillToday(page: boolean, guess: boolean | null): boolean {
+  return page && guess !== false;
+}
 
 export function revealDecision(input: { isToday: boolean; triesLeft: number | null; solved: boolean }): RevealDecision {
   if (input.solved || input.triesLeft === null || input.triesLeft > 0) return "none";

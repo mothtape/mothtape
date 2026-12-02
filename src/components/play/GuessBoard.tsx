@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { DiffFile, DiffLine } from "@/core/diff";
 import { FINDING_LABELS } from "@/core/labels";
 import type { FindingType, Verdict } from "@/core/puzzle";
-import { type Reveal, revealDecision, revealResult, UNAVAILABLE_TEXT } from "@/core/reveal";
+import { isStillToday, type Reveal, revealDecision, revealResult, UNAVAILABLE_TEXT } from "@/core/reveal";
 import { MAX_TRIES } from "@/core/tries";
 import { CodeLine } from "../CodeLine";
 import { classNames } from "../cx";
@@ -42,10 +42,10 @@ function Board({ puzzleId, diff, isToday }: BoardProps) {
   const [late, setLate] = useState<Reveal | null>(null);
   const [lateUnavailable, setLateUnavailable] = useState(false);
   /**
-   * Whether this is today's puzzle: what the page was rendered with, until a guess brings the server's
-   * newer word. A page left open across midnight (UTC) must not keep yesterday's puzzle locked.
+   * The latest guess's word on whether this is today's puzzle; null until a guess answers. Not a copy of the
+   * `isToday` prop: a refresh keeps this board mounted and sends a newer prop, which must still count.
    */
-  const [stillToday, setStillToday] = useState(isToday);
+  const [guessIsToday, setGuessIsToday] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -72,7 +72,8 @@ function Board({ puzzleId, diff, isToday }: BoardProps) {
   const done = solved || left <= 0;
 
   // Out of tries on a puzzle that is not today's: ask the server for the answer (also after a reload).
-  const decision = revealDecision({ isToday: stillToday, triesLeft, solved });
+  // A page left open across midnight (UTC) must not keep yesterday's puzzle locked, whichever word sees it first.
+  const decision = revealDecision({ isToday: isStillToday(isToday, guessIsToday), triesLeft, solved });
   useEffect(() => {
     if (decision !== "fetch") return;
     let current = true;
@@ -129,7 +130,7 @@ function Board({ puzzleId, diff, isToday }: BoardProps) {
       });
       const json = await res.json();
       // Set together with the tries below, so the round never ends on a stale "today".
-      if (typeof json.isToday === "boolean") setStillToday(json.isToday);
+      if (typeof json.isToday === "boolean") setGuessIsToday(json.isToday);
       if (res.status === 403 && json.error === "no_tries_left") {
         setTriesLeft(0);
         return;
